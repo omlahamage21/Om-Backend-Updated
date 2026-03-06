@@ -1,0 +1,87 @@
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const morgan = require('morgan');
+const rateLimit = require('express-rate-limit');
+const mongoSanitize = require('express-mongo-sanitize');
+const config = require('./config');
+const errorHandler = require('./middleware/errorHandler');
+const db = require('./db');
+const pkg = require('../package.json');
+
+const authRoutes = require('./routes/auth');
+const profileRoutes = require('./routes/profile');
+const gymRoutes = require('./routes/gym');
+const memberRoutes = require('./routes/members');
+const membershipRoutes = require('./routes/memberships');
+const paymentRoutes = require('./routes/payments');
+const inquiryRoutes = require('./routes/inquiries');
+const aiRoutes = require('./routes/ai');
+
+const app = express();
+
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
+app.use(morgan(config.nodeEnv === 'production' ? 'combined' : 'dev'));
+app.use(cors({ origin: config.corsOrigins, credentials: true }));
+app.use(express.json({ limit: '10kb' }));
+
+app.use(mongoSanitize());
+
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: config.rateLimitMax,
+  message: { detail: 'Too many requests, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use(limiter);
+
+app.get('/', async (req, res) => {
+  const dbConnected = await db.isConnected();
+  res.json({
+    name: pkg.name,
+    description: pkg.description,
+    version: pkg.version,
+    status: 'running',
+    environment: config.nodeEnv,
+    database: dbConnected ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString(),
+    endpoints: {
+      health: 'GET /health',
+      login: 'POST /login',
+      register: 'POST /register',
+      profile: 'GET /profile',
+      gym: 'POST /gym/create, GET /gym/dashboard',
+      members: '/members/*',
+      memberships: '/membership/*',
+      payments: '/payment/*',
+      inquiries: '/inquiry/*',
+      ai: '/ai/*',
+    },
+  });
+});
+
+app.get('/health', async (req, res) => {
+  const dbConnected = await db.isConnected();
+  res.status(dbConnected ? 200 : 503).json({
+    status: dbConnected ? 'ok' : 'degraded',
+    database: dbConnected ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('/', authRoutes);
+app.use('/', profileRoutes);
+app.use('/gym', gymRoutes);
+app.use('/members', memberRoutes);
+app.use('/membership', membershipRoutes);
+app.use('/payment', paymentRoutes);
+app.use('/inquiry', inquiryRoutes);
+app.use('/ai', aiRoutes);
+
+app.use(errorHandler);
+
+module.exports = app;

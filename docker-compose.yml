@@ -1,0 +1,17 @@
+# GymPoint API - for Coolify / VPS deployment
+# Set MONGODB_URI, SECRET_KEY, etc. in Coolify env or .env
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - NODE_ENV=production
+      - PORT=8000
+      - MONGODB_URI=${MONGODB_URI}
+      - MONGODB_DB_NAME=${MONGODB_DB_NAME:-gympoint}
+      - SECRET_KEY=${SECRET_KEY}
+      - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS}
+      - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-100}
+    restart: unless-stopped
