@@ -7,18 +7,26 @@ const mongoSanitize = require('express-mongo-sanitize');
 const config = require('./config');
 const errorHandler = require('./middleware/errorHandler');
 const db = require('./db');
+const { isEmailConfigured } = require('./services/emailService');
 const pkg = require('../package.json');
 
 const authRoutes = require('./routes/auth');
 const profileRoutes = require('./routes/profile');
 const gymRoutes = require('./routes/gym');
+const userRoutes = require('./routes/users');
 const memberRoutes = require('./routes/members');
 const membershipRoutes = require('./routes/memberships');
 const paymentRoutes = require('./routes/payments');
 const inquiryRoutes = require('./routes/inquiries');
+const plansRoutes = require('./routes/plans');
+const ticketsRoutes = require('./routes/tickets');
 const aiRoutes = require('./routes/ai');
+const razorpayRoutes = require('./routes/razorpay');
 
 const app = express();
+
+// Required when behind Cloudflare or other reverse proxy (fixes 502 / connection issues)
+app.set('trust proxy', 1);
 
 app.use(helmet({
   contentSecurityPolicy: false,
@@ -53,8 +61,13 @@ app.get('/', async (req, res) => {
       health: 'GET /health',
       login: 'POST /login',
       register: 'POST /register',
-      profile: 'GET /profile',
-      gym: 'POST /gym/create, GET /gym/dashboard',
+      auth: 'GET /auth/google, GET /auth/google/callback, PATCH /auth/onboarding',
+      profile: 'GET /profile, PATCH /profile, POST /profile/change-password',
+      gym: 'POST /gym/create, GET /gym/list, PUT /gym/:id, GET /gym/dashboard',
+      users: 'GET /users/list, PUT /users/:id',
+      plans: 'GET /plans/public, GET/POST/PUT/DELETE /plans',
+      tickets: 'POST /tickets, POST /tickets/contact, GET /tickets, GET/PATCH /tickets/:id',
+      razorpay: 'POST /razorpay/create-order, POST /razorpay/verify, GET /razorpay/payments',
       members: '/members/*',
       memberships: '/membership/*',
       payments: '/payment/*',
@@ -69,6 +82,7 @@ app.get('/health', async (req, res) => {
   res.status(dbConnected ? 200 : 503).json({
     status: dbConnected ? 'ok' : 'degraded',
     database: dbConnected ? 'connected' : 'disconnected',
+    email_configured: isEmailConfigured(),
     timestamp: new Date().toISOString(),
   });
 });
@@ -76,11 +90,15 @@ app.get('/health', async (req, res) => {
 app.use('/', authRoutes);
 app.use('/', profileRoutes);
 app.use('/gym', gymRoutes);
+app.use('/users', userRoutes);
 app.use('/members', memberRoutes);
 app.use('/membership', membershipRoutes);
 app.use('/payment', paymentRoutes);
 app.use('/inquiry', inquiryRoutes);
+app.use('/plans', plansRoutes);
+app.use('/tickets', ticketsRoutes);
 app.use('/ai', aiRoutes);
+app.use('/razorpay', razorpayRoutes);
 
 app.use(errorHandler);
 

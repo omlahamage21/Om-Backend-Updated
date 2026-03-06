@@ -13,7 +13,11 @@ async function connect() {
 }
 
 function getDb() {
-  if (!db) throw new Error('Database not connected. Call connect() first.');
+  if (!db) {
+    const err = new Error('Service temporarily unavailable. Please try again later.');
+    err.statusCode = 503;
+    throw err;
+  }
   return db;
 }
 

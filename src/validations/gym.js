@@ -1,12 +1,29 @@
 const Joi = require('joi');
 
-const createGymSchema = Joi.object({
+const planEnum = Joi.string().valid('basic', 'pro', 'enterprise').optional();
+const statusEnum = Joi.string().valid('active', 'suspended').optional();
+
+const createGymSchema = {
   body: Joi.object({
     name: Joi.string().min(1).max(255).trim().required().messages({
       'any.required': 'Gym name is required',
     }),
     address: Joi.string().max(512).trim().allow('', null).optional(),
-  }).required(),
-});
+    plan: planEnum.default('basic'),
+    status: statusEnum.default('active'),
+    subscription_expiry: Joi.date().iso().allow(null).optional(),
+  }),
+};
 
-module.exports = { createGymSchema };
+const updateGymSchema = {
+  params: Joi.object({ id: Joi.string().required() }),
+  body: Joi.object({
+    name: Joi.string().min(1).max(255).trim().optional(),
+    address: Joi.string().max(512).trim().allow('', null).optional(),
+    plan: planEnum,
+    status: statusEnum,
+    subscription_expiry: Joi.date().iso().allow(null).optional(),
+  }).min(1),
+};
+
+module.exports = { createGymSchema, updateGymSchema };

@@ -18,23 +18,24 @@ function logBanner() {
 }
 
 function logReady() {
-  console.log('  ✓ Database connected successfully');
-  console.log('  ✓ Security: Helmet, rate-limit, mongo-sanitize enabled');
-  console.log('  ✓ Validation: Joi schemas active');
   console.log('  ✓ Server listening on http://' + host + ':' + port);
-  console.log('  ✓ Health check: GET /health');
-  console.log('  ✓ API info: GET /\n');
+  console.log('  ✓ Trust proxy enabled (Cloudflare/reverse proxy)');
+  console.log('  ✓ Health: GET /health  |  API info: GET /\n');
 }
+
+// Start HTTP server first so the process stays up (avoids 502 Bad Gateway behind Cloudflare).
+// Database connects in background; if it fails, /health returns 503 and other routes return 503.
+logBanner();
+app.listen(port, host, () => {
+  logReady();
+});
 
 db.connect()
   .then(() => {
-    logBanner();
-    app.listen(port, host, () => {
-      logReady();
-    });
+    console.log('  ✓ Database connected successfully');
   })
   .catch((err) => {
-    console.error('\n  ✗ Failed to connect to MongoDB:', err.message);
-    console.error('  Check MONGODB_URI and network.\n');
-    process.exit(1);
+    console.error('  ✗ MongoDB connection failed:', err.message);
+    console.error('  Check MONGODB_URI and network. API will return 503 until connected.');
   });
+ 

@@ -26,6 +26,7 @@ function authenticate(req, res, next) {
           email: user.email,
           role: user.role,
           gym_id: user.gym_id ? user.gym_id.toString() : undefined,
+          onboarding_completed: user.onboarding_completed !== false,
         };
         next();
       })
@@ -45,4 +46,46 @@ function requireRoles(...allowedRoles) {
   };
 }
 
-module.exports = { authenticate, requireRoles };
+function optionalAuthenticate(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    req.user = null;
+    return next();
+  }
+  const token = authHeader.slice(7);
+  try {
+    const decoded = jwt.verify(token, config.secretKey);
+    const userId = toId(decoded.sub);
+    if (!userId) {
+      req.user = null;
+      return next();
+    }
+    const users = getCollection('users');
+    users
+      .findOne({ _id: userId }, { projection: { hashed_password: 0 } })
+      .then((user) => {
+        if (!user || !user.is_active) {
+          req.user = null;
+        } else {
+          req.user = {
+            id: user._id.toString(),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            gym_id: user.gym_id ? user.gym_id.toString() : undefined,
+            onboarding_completed: user.onboarding_completed !== false,
+          };
+        }
+        next();
+      })
+      .catch(() => {
+        req.user = null;
+        next();
+      });
+  } catch {
+    req.user = null;
+    next();
+  }
+}
+
+module.exports = { authenticate, requireRoles, optionalAuthenticate };

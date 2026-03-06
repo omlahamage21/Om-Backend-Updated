@@ -29,4 +29,45 @@ const registerBodySchema = Joi.object({
   gym_name: Joi.string().max(255).trim().allow('', null).optional(),
 });
 
-module.exports = { loginBodySchema, registerBodySchema };
+const verifyEmailBodySchema = Joi.object({
+  email: Joi.string().email().required(),
+  code: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+    'string.pattern.base': 'Verification code must be 6 digits',
+  }),
+});
+
+const resendVerificationBodySchema = Joi.object({
+  email: Joi.string().email().required().messages({
+    'any.required': 'Email is required',
+  }),
+});
+
+const forgotPasswordBodySchema = Joi.object({
+  email: Joi.string().email().required(),
+});
+
+const resetPasswordBodySchema = Joi.object({
+  email: Joi.string().email().required(),
+  code: Joi.string().pattern(/^[0-9]{6}$/).required().messages({
+    'string.pattern.base': 'Reset code must be 6 digits',
+  }),
+  new_password: Joi.string().min(6).max(128).required(),
+});
+
+const onboardingBodySchema = Joi.object({
+  role: roleEnum.required().messages({
+    'any.required': 'Role is required',
+  }),
+  gym_name: Joi.string().max(255).trim().allow('', null).optional(),
+  gym_location: Joi.string().max(500).trim().allow('', null).optional(),
+});
+
+module.exports = {
+  loginBodySchema,
+  registerBodySchema,
+  verifyEmailBodySchema,
+  resendVerificationBodySchema,
+  forgotPasswordBodySchema,
+  resetPasswordBodySchema,
+  onboardingBodySchema,
+};

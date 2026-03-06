@@ -1,9 +1,37 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
 const config = require('../config');
-const { getCollection, ObjectId, toId } = require('../db');
+const { getCollection, toId } = require('../db');
+const {
+  sendVerificationEmail,
+  sendPasswordResetEmail,
+  isEmailConfigured,
+} = require('../services/emailService');
 
 const ROLES = ['master_admin', 'gym_admin', 'trainer', 'member'];
+
+function signToken(user) {
+  const payload = { sub: user._id.toString(), role: user.role };
+  const expiresIn = config.accessTokenExpireMinutes * 60;
+  return jwt.sign(payload, config.secretKey, { expiresIn });
+}
+
+function toUserResponse(user) {
+  return {
+    id: user._id.toString(),
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    gym_id: user.gym_id ? user.gym_id.toString() : undefined,
+    onboarding_completed: user.onboarding_completed !== false,
+  };
+}
+
+function generateCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
 
 async function register(req, res, next) {
   try {
@@ -34,6 +62,7 @@ async function register(req, res, next) {
     }
 
     const hashedPassword = bcrypt.hashSync(password, 10);
+    const now = new Date();
     const { insertedId } = await users.insertOne({
       name,
       email,
@@ -41,19 +70,49 @@ async function register(req, res, next) {
       role: normalizedRole,
       gym_id: gymId,
       is_active: true,
-      created_at: new Date(),
+      email_verified: false,
+      created_at: now,
+      updated_at: now,
     });
 
     const user = await users.findOne(
       { _id: insertedId },
       { projection: { hashed_password: 0 } }
     );
+
+    const codesCol = getCollection('email_verifications');
+    const code = generateCode();
+    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    await codesCol.deleteMany({ user_id: insertedId });
+    await codesCol.insertOne({
+      user_id: insertedId,
+      email,
+      code,
+      expires_at: expires,
+      created_at: now,
+    });
+
+    try {
+      await sendVerificationEmail({ to: email, name, code });
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to send verification email:', err.message);
+      if (config.nodeEnv === 'development') {
+        // eslint-disable-next-line no-console
+        console.log('\n[GymPoint] Verification email failed. Use this code on verify-email page:');
+        // eslint-disable-next-line no-console
+        console.log(`  Email: ${email}  |  Code: ${code}\n`);
+      } else if (isEmailConfigured()) {
+        return res.status(503).json({
+          detail: 'We could not send the verification email. Please try again later or contact support.',
+        });
+      }
+    }
+
     res.status(201).json({
-      id: user._id.toString(),
-      name: user.name,
+      message: 'Account created. Please verify your email using the 6-digit code sent to you.',
+      requires_verification: true,
       email: user.email,
-      role: user.role,
-      gym_id: user.gym_id ? user.gym_id.toString() : undefined,
     });
   } catch (err) {
     next(err);
@@ -86,6 +145,12 @@ async function login(req, res, next) {
       return res.status(401).json({ detail: 'Incorrect email or password' });
     }
 
+    if (user.email_verified === false) {
+      return res.status(403).json({
+        detail: 'Email not verified. Please verify your email using the 6-digit code we sent.',
+      });
+    }
+
     const secretKey = config.secretKey || 'change_me';
     const payload = { sub: user._id.toString(), role: user.role };
     const expiresIn = config.accessTokenExpireMinutes * 60;
@@ -101,6 +166,7 @@ async function login(req, res, next) {
         email: user.email,
         role: user.role,
         gym_id: user.gym_id ? user.gym_id.toString() : undefined,
+        onboarding_completed: user.onboarding_completed !== false,
       },
     });
   } catch (err) {
@@ -108,4 +174,354 @@ async function login(req, res, next) {
   }
 }
 
-module.exports = { register, login };
+function getGoogleAuthUrl(req, res, next) {
+  try {
+    const frontendCallback = `${config.appBaseUrl}/auth/callback`;
+    if (!config.googleClientId || !config.googleClientSecret) {
+      return res.redirect(`${frontendCallback}#error=not_configured`);
+    }
+    const redirectUri = `${config.backendPublicUrl}/auth/google/callback`;
+    const state = jwt.sign(
+      { r: crypto.randomBytes(16).toString('hex'), t: Date.now() },
+      config.secretKey,
+      { expiresIn: '10m' }
+    );
+    const client = new OAuth2Client(
+      config.googleClientId,
+      config.googleClientSecret,
+      redirectUri
+    );
+    const url = client.generateAuthUrl({
+      access_type: 'offline',
+      scope: ['openid', 'email', 'profile'],
+      state,
+      prompt: 'consent',
+    });
+    res.redirect(url);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function googleCallback(req, res, next) {
+  try {
+    const { code, state } = req.query;
+    const frontendCallback = `${config.appBaseUrl}/auth/callback`;
+    if (!code || typeof code !== 'string') {
+      return res.redirect(`${frontendCallback}#error=missing_code`);
+    }
+    let decoded;
+    try {
+      decoded = jwt.verify(state, config.secretKey);
+      if (!decoded || !decoded.r) throw new Error('Invalid state');
+    } catch {
+      return res.redirect(`${frontendCallback}#error=invalid_state`);
+    }
+
+    const redirectUri = `${config.backendPublicUrl}/auth/google/callback`;
+    const client = new OAuth2Client(
+      config.googleClientId,
+      config.googleClientSecret,
+      redirectUri
+    );
+    const { tokens } = await client.getToken({ code, redirect_uri: redirectUri });
+    client.setCredentials({ tokens });
+    const ticket = await client.verifyIdToken({
+      idToken: tokens.id_token,
+      audience: config.googleClientId,
+    });
+    const payload = ticket.getPayload();
+    const email = payload.email && payload.email.trim();
+    const name = (payload.name || payload.given_name || email || 'User').trim();
+    if (!email) {
+      return res.redirect(`${frontendCallback}#error=no_email`);
+    }
+
+    const users = getCollection('users');
+    let user = await users.findOne({ email });
+    const now = new Date();
+
+    if (!user) {
+      const { insertedId } = await users.insertOne({
+        name,
+        email,
+        hashed_password: null,
+        role: 'member',
+        gym_id: null,
+        is_active: true,
+        email_verified: true,
+        auth_provider: 'google',
+        onboarding_completed: false,
+        created_at: now,
+        updated_at: now,
+      });
+      user = await users.findOne({ _id: insertedId }, { projection: { hashed_password: 0 } });
+    } else {
+      if (user.auth_provider !== 'google' && user.hashed_password) {
+        return res.redirect(`${frontendCallback}#error=email_exists`);
+      }
+      await users.updateOne(
+        { _id: user._id },
+        { $set: { name, updated_at: now, auth_provider: 'google' } }
+      );
+      user = await users.findOne({ _id: user._id }, { projection: { hashed_password: 0 } });
+    }
+
+    const accessToken = signToken(user);
+    const onboardingRequired = user.onboarding_completed === false;
+    const hash = `token=${encodeURIComponent(accessToken)}&onboarding_required=${onboardingRequired}`;
+    res.redirect(`${frontendCallback}#${hash}`);
+  } catch (err) {
+    const frontendCallback = `${config.appBaseUrl}/auth/callback`;
+    res.redirect(`${frontendCallback}#error=server_error`);
+    next(err);
+  }
+}
+
+async function completeOnboarding(req, res, next) {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ detail: 'Unauthorized' });
+
+    const users = getCollection('users');
+    const user = await users.findOne({ _id: toId(userId) }, { projection: { hashed_password: 0 } });
+    if (!user) return res.status(404).json({ detail: 'User not found' });
+    if (user.onboarding_completed !== false) {
+      return res.status(400).json({ detail: 'Onboarding already completed.' });
+    }
+
+    const { role, gym_name, gym_location } = req.body;
+    const normalizedRole = ROLES.includes(role) ? role : 'member';
+    if (normalizedRole === 'master_admin') {
+      return res.status(400).json({ detail: 'Invalid role for onboarding.' });
+    }
+
+    let gymId = null;
+    if (normalizedRole === 'gym_admin' && gym_name && gym_name.trim()) {
+      const gyms = getCollection('gyms');
+      const { insertedId } = await gyms.insertOne({
+        name: gym_name.trim(),
+        address: gym_location && gym_location.trim() ? gym_location.trim() : null,
+        created_at: new Date(),
+      });
+      gymId = insertedId;
+    }
+
+    await users.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          role: normalizedRole,
+          gym_id: gymId,
+          onboarding_completed: true,
+          updated_at: new Date(),
+        },
+      }
+    );
+    const updated = await users.findOne({ _id: user._id }, { projection: { hashed_password: 0 } });
+
+    res.json({
+      detail: 'Onboarding completed.',
+      user: toUserResponse(updated),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const RESEND_COOLDOWN_SECONDS = 60;
+
+async function resendVerification(req, res, next) {
+  try {
+    const { email } = req.body;
+    const users = getCollection('users');
+    const user = await users.findOne({ email: email.trim() });
+    if (!user) {
+      return res.status(400).json({ detail: 'No account found for this email.' });
+    }
+    if (user.email_verified) {
+      return res.status(400).json({ detail: 'Email is already verified. You can sign in.' });
+    }
+
+    const codesCol = getCollection('email_verifications');
+    const lastSent = await codesCol.findOne(
+      { user_id: user._id },
+      { sort: { created_at: -1 }, projection: { created_at: 1 } }
+    );
+    if (lastSent && lastSent.created_at) {
+      const elapsed = (Date.now() - lastSent.created_at.getTime()) / 1000;
+      if (elapsed < RESEND_COOLDOWN_SECONDS) {
+        const retryAfter = Math.ceil(RESEND_COOLDOWN_SECONDS - elapsed);
+        return res.status(429).json({
+          detail: `Please wait before requesting another code. Try again in ${retryAfter} seconds.`,
+          retry_after_seconds: retryAfter,
+        });
+      }
+    }
+
+    const code = generateCode();
+    const now = new Date();
+    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    await codesCol.deleteMany({ user_id: user._id });
+    await codesCol.insertOne({
+      user_id: user._id,
+      email: user.email,
+      code,
+      expires_at: expires,
+      created_at: now,
+    });
+
+    try {
+      await sendVerificationEmail({ to: user.email, name: user.name, code });
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to send verification email:', err.message);
+      if (config.nodeEnv === 'development') {
+        // eslint-disable-next-line no-console
+        console.log('\n[GymPoint] Resend failed. Use this code on verify-email page:', user.email, '| Code:', code, '\n');
+      } else {
+        return res.status(503).json({
+          detail: 'We could not send the verification email. Please try again in a few minutes.',
+        });
+      }
+    }
+
+    res.json({
+      detail: config.nodeEnv === 'development'
+        ? 'Check server console for the verification code if email did not arrive.'
+        : 'Verification code sent. Check your email and enter the 6-digit code.',
+      retry_after_seconds: RESEND_COOLDOWN_SECONDS,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function verifyEmail(req, res, next) {
+  try {
+    const { email, code } = req.body;
+    const users = getCollection('users');
+    const user = await users.findOne({ email: email.trim() });
+    if (!user) {
+      return res.status(400).json({ detail: 'Invalid email or code' });
+    }
+    if (user.email_verified) {
+      return res.status(200).json({ detail: 'Email already verified' });
+    }
+
+    const codesCol = getCollection('email_verifications');
+    const record = await codesCol.findOne(
+      { user_id: user._id },
+      { sort: { created_at: -1 } }
+    );
+    if (!record || record.code !== code) {
+      return res.status(400).json({ detail: 'Invalid verification code' });
+    }
+    if (record.expires_at && record.expires_at < new Date()) {
+      return res.status(400).json({ detail: 'Verification code has expired' });
+    }
+
+    await users.updateOne({ _id: user._id }, { $set: { email_verified: true, updated_at: new Date() } });
+    await codesCol.deleteMany({ user_id: user._id });
+
+    res.json({ detail: 'Email verified successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function forgotPassword(req, res, next) {
+  try {
+    const { email } = req.body;
+    const users = getCollection('users');
+    const user = await users.findOne({ email: email.trim() });
+
+    if (user) {
+      const resets = getCollection('password_resets');
+      const code = generateCode();
+      const expires = new Date(Date.now() + 15 * 60 * 1000);
+      await resets.insertOne({
+        user_id: user._id,
+        email: user.email,
+        code,
+        expires_at: expires,
+        used: false,
+        created_at: new Date(),
+      });
+      const resetUrl = `${config.appBaseUrl}/reset-password?email=${encodeURIComponent(user.email)}`;
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.name, code, resetUrl });
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('Failed to send password reset email:', err.message, err.response ? err.response : '');
+        if (config.nodeEnv === 'development') {
+          // In development, log the code so user can still reset password
+          // eslint-disable-next-line no-console
+          console.log('\n[GymPoint] Password reset email failed. Use this code on reset-password page:');
+          // eslint-disable-next-line no-console
+          console.log(`  Email: ${user.email}  |  Code: ${code}  |  URL: ${resetUrl}\n`);
+        } else if (isEmailConfigured()) {
+          return res.status(503).json({
+            detail: 'We could not send the password reset email. Please try again later or contact support.',
+          });
+        }
+      }
+    }
+
+    res.json({
+      detail: 'If an account exists for that email, a reset code has been sent.',
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function resetPassword(req, res, next) {
+  try {
+    const { email, code, new_password } = req.body;
+    if (!new_password || new_password.length < 6) {
+      return res.status(400).json({ detail: 'Password must be at least 6 characters' });
+    }
+
+    const users = getCollection('users');
+    const user = await users.findOne({ email: email.trim() });
+    if (!user) {
+      return res.status(400).json({ detail: 'Invalid email or code' });
+    }
+
+    const resets = getCollection('password_resets');
+    const record = await resets.findOne(
+      { user_id: user._id, used: false },
+      { sort: { created_at: -1 } }
+    );
+    if (!record || record.code !== code) {
+      return res.status(400).json({ detail: 'Invalid reset code' });
+    }
+    if (record.expires_at && record.expires_at < new Date()) {
+      return res.status(400).json({ detail: 'Reset code has expired' });
+    }
+
+    const hashedPassword = bcrypt.hashSync(new_password, 10);
+    await users.updateOne(
+      { _id: user._id },
+      { $set: { hashed_password: hashedPassword, updated_at: new Date() } }
+    );
+    await resets.updateMany({ user_id: user._id }, { $set: { used: true } });
+
+    res.json({ detail: 'Password has been reset successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  register,
+  login,
+  getGoogleAuthUrl,
+  googleCallback,
+  completeOnboarding,
+  resendVerification,
+  verifyEmail,
+  forgotPassword,
+  resetPassword,
+};
