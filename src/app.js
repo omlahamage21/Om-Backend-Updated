@@ -8,6 +8,8 @@ const config = require('./config');
 const errorHandler = require('./middleware/errorHandler');
 const db = require('./db');
 const { isEmailConfigured } = require('./services/emailService');
+const { isRazorpayConfigured } = require('./controllers/razorpayController');
+const { getStatusPage } = require('./views/statusPage');
 const pkg = require('../package.json');
 
 const authRoutes = require('./routes/auth');
@@ -49,6 +51,25 @@ app.use(limiter);
 
 app.get('/', async (req, res) => {
   const dbConnected = await db.isConnected();
+  const acceptsHtml = req.get('Accept') && req.get('Accept').includes('text/html');
+
+  if (acceptsHtml) {
+    const html = getStatusPage({
+      name: pkg.name,
+      description: pkg.description,
+      version: pkg.version,
+      status: 'running',
+      environment: config.nodeEnv,
+      database: dbConnected ? 'connected' : 'disconnected',
+      email_configured: isEmailConfigured(),
+      razorpay_configured: isRazorpayConfigured(),
+      timestamp: new Date().toISOString(),
+      uptime_seconds: Math.floor(process.uptime()),
+    });
+    res.type('html').send(html);
+    return;
+  }
+
   res.json({
     name: pkg.name,
     description: pkg.description,
@@ -79,8 +100,29 @@ app.get('/', async (req, res) => {
 
 app.get('/health', async (req, res) => {
   const dbConnected = await db.isConnected();
-  res.status(dbConnected ? 200 : 503).json({
-    status: dbConnected ? 'ok' : 'degraded',
+  const status = dbConnected ? 'ok' : 'degraded';
+  const code = dbConnected ? 200 : 503;
+  const acceptsHtml = req.get('Accept') && req.get('Accept').includes('text/html');
+
+  if (acceptsHtml) {
+    const html = getStatusPage({
+      name: 'GymPoint API – Health',
+      description: 'Service health check',
+      version: pkg.version,
+      status: dbConnected ? 'running' : 'degraded',
+      environment: config.nodeEnv,
+      database: dbConnected ? 'connected' : 'disconnected',
+      email_configured: isEmailConfigured(),
+      razorpay_configured: isRazorpayConfigured(),
+      timestamp: new Date().toISOString(),
+      uptime_seconds: Math.floor(process.uptime()),
+    });
+    res.status(code).type('html').send(html);
+    return;
+  }
+
+  res.status(code).json({
+    status,
     database: dbConnected ? 'connected' : 'disconnected',
     email_configured: isEmailConfigured(),
     timestamp: new Date().toISOString(),
