@@ -142,7 +142,7 @@ function getStatusPage(data) {
       </div>
     </div>
     <div class="foot">
-      <a href="/health">GET /health</a> &middot; API info: <a href="/">JSON</a>
+      <a href="/live">GET /live</a> (liveness) &middot; <a href="/health">GET /health</a> &middot; <a href="/">JSON</a>
     </div>
   </div>
 </body>

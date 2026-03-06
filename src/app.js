@@ -8,7 +8,12 @@ const config = require('./config');
 const errorHandler = require('./middleware/errorHandler');
 const db = require('./db');
 const { isEmailConfigured } = require('./services/emailService');
-const { isRazorpayConfigured } = require('./controllers/razorpayController');
+let isRazorpayConfigured = () => false;
+try {
+  isRazorpayConfigured = require('./controllers/razorpayController').isRazorpayConfigured;
+} catch (_) {
+  // Razorpay controller may fail to load in some environments
+}
 const { getStatusPage } = require('./views/statusPage');
 const pkg = require('../package.json');
 
@@ -49,6 +54,11 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
+// Liveness: no DB, no deps. Use for load balancer / proxy health checks (avoids 502).
+app.get('/live', (req, res) => {
+  res.status(200).json({ status: 'ok', message: 'Server is running' });
+});
+
 app.get('/', async (req, res) => {
   const dbConnected = await db.isConnected();
   const acceptsHtml = req.get('Accept') && req.get('Accept').includes('text/html');
@@ -79,6 +89,7 @@ app.get('/', async (req, res) => {
     database: dbConnected ? 'connected' : 'disconnected',
     timestamp: new Date().toISOString(),
     endpoints: {
+      live: 'GET /live (liveness, no DB)',
       health: 'GET /health',
       login: 'POST /login',
       register: 'POST /register',

@@ -3,7 +3,8 @@ const config = require('./config');
 const db = require('./db');
 
 const port = config.port;
-const host = config.nodeEnv === 'production' ? '0.0.0.0' : 'localhost';
+// Bind to 0.0.0.0 when PORT is set by platform (Railway, Render, etc.) or in production, so proxy can reach the app
+const host = process.env.PORT ? '0.0.0.0' : (config.nodeEnv === 'production' ? '0.0.0.0' : 'localhost');
 
 function logBanner() {
   const line = '═'.repeat(52);
@@ -13,6 +14,7 @@ function logBanner() {
   console.log(line);
   console.log('  Environment  : ' + config.nodeEnv);
   console.log('  Port         : ' + port);
+  console.log('  Listen       : ' + host + ' (0.0.0.0 = accept external connections)');
   console.log('  Database     : MongoDB (' + config.mongodbDbName + ')');
   console.log(line + '\n');
 }
@@ -20,14 +22,22 @@ function logBanner() {
 function logReady() {
   console.log('  ✓ Server listening on http://' + host + ':' + port);
   console.log('  ✓ Trust proxy enabled (Cloudflare/reverse proxy)');
-  console.log('  ✓ Health: GET /health  |  API info: GET /\n');
+  console.log('  ✓ Liveness: GET /live  |  Health: GET /health  |  API: GET /\n');
 }
 
 // Start HTTP server first so the process stays up (avoids 502 Bad Gateway behind Cloudflare).
 // Database connects in background; if it fails, /health returns 503 and other routes return 503.
 logBanner();
-app.listen(port, host, () => {
+const server = app.listen(port, host, () => {
   logReady();
+});
+
+server.on('error', (err) => {
+  console.error('  ✗ Server failed to start:', err.message);
+  if (err.code === 'EADDRINUSE') {
+    console.error('  Port ' + port + ' is already in use. Set PORT in env or stop the other process.');
+  }
+  process.exit(1);
 });
 
 db.connect()
