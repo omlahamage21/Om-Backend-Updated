@@ -21,12 +21,14 @@ const registerBodySchema = Joi.object({
     'string.email': 'Please provide a valid email address',
     'any.required': 'Email is required',
   }),
-  password: Joi.string().min(6).max(128).required().messages({
-    'string.min': 'Password must be at least 6 characters',
+  password: Joi.string().min(8).max(128).required().messages({
+    'string.min': 'Password must be at least 8 characters',
     'any.required': 'Password is required',
   }),
   role: roleEnum.optional().default('member'),
   gym_name: Joi.string().max(255).trim().allow('', null).optional(),
+  gym_location: Joi.string().max(500).trim().allow('', null).optional(),
+  gym_id: Joi.string().allow('', null).optional(),
 });
 
 const verifyEmailBodySchema = Joi.object({

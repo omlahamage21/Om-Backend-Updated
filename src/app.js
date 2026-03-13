@@ -29,6 +29,7 @@ const plansRoutes = require('./routes/plans');
 const ticketsRoutes = require('./routes/tickets');
 const aiRoutes = require('./routes/ai');
 const razorpayRoutes = require('./routes/razorpay');
+const testimonialsRoutes = require('./routes/testimonials');
 
 const app = express();
 
@@ -152,6 +153,7 @@ app.use('/plans', plansRoutes);
 app.use('/tickets', ticketsRoutes);
 app.use('/ai', aiRoutes);
 app.use('/razorpay', razorpayRoutes);
+app.use('/testimonials', testimonialsRoutes);
 
 app.use(errorHandler);
 

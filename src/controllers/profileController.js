@@ -1,8 +1,19 @@
 const { getCollection, toId, toResponse } = require('../db');
 const bcrypt = require('bcryptjs');
 
-function getProfile(req, res) {
-  res.json(req.user);
+async function getProfile(req, res, next) {
+  try {
+    const out = { ...req.user };
+    if (out.gym_id) {
+      const gym = await getCollection('gyms').findOne({ _id: toId(out.gym_id) });
+      out.gym_name = gym ? gym.name : null;
+    } else {
+      out.gym_name = null;
+    }
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
 }
 
 async function updateProfile(req, res, next) {

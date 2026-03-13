@@ -33,14 +33,28 @@ function generateCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
+async function checkEmail(req, res, next) {
+  try {
+    const email = (req.query.email || req.body?.email || '').toString().trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ detail: 'Email is required' });
+    }
+    const users = getCollection('users');
+    const existing = await users.findOne({ email });
+    res.json({ available: !existing });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function register(req, res, next) {
   try {
-    const { name, email, password, role = 'member', gym_name } = req.body;
+    const { name, email, password, role = 'member', gym_name, gym_location, gym_id: bodyGymId } = req.body;
     if (!name || !email || !password) {
       return res.status(400).json({ detail: 'Name, email and password are required' });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ detail: 'Password must be at least 6 characters' });
+    if (password.length < 8) {
+      return res.status(400).json({ detail: 'Password must be at least 8 characters' });
     }
     const normalizedRole = ROLES.includes(role) ? role : 'member';
 
@@ -51,14 +65,23 @@ async function register(req, res, next) {
     }
 
     let gymId = null;
-    if (gym_name) {
+    if (normalizedRole === 'gym_admin' && gym_name) {
       const gyms = getCollection('gyms');
+      const address = gym_location && String(gym_location).trim() ? String(gym_location).trim() : null;
       const { insertedId } = await gyms.insertOne({
-        name: gym_name,
-        address: null,
+        name: gym_name.trim(),
+        address,
         created_at: new Date(),
       });
       gymId = insertedId;
+    }
+    if ((normalizedRole === 'trainer' || normalizedRole === 'member') && bodyGymId) {
+      const gyms = getCollection('gyms');
+      const gid = toId(bodyGymId);
+      if (gid) {
+        const gym = await gyms.findOne({ _id: gid });
+        if (gym) gymId = gid;
+      }
     }
 
     const hashedPassword = bcrypt.hashSync(password, 10);
@@ -515,6 +538,7 @@ async function resetPassword(req, res, next) {
 }
 
 module.exports = {
+  checkEmail,
   register,
   login,
   getGoogleAuthUrl,

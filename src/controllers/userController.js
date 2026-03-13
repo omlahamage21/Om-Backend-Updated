@@ -81,4 +81,32 @@ async function updateUser(req, res, next) {
   }
 }
 
-module.exports = { listUsers, updateUser };
+async function deleteUser(req, res, next) {
+  try {
+    const { id } = req.params;
+    const uid = toId(id);
+    if (!uid) return res.status(404).json({ detail: 'User not found' });
+
+    const users = getCollection('users');
+    const user = await users.findOne({ _id: uid }, { projection: { hashed_password: 0 } });
+    if (!user) return res.status(404).json({ detail: 'User not found' });
+
+    const isProtectedMaster = user.email === PROTECTED_MASTER_EMAIL || user.is_protected === true;
+    if (isProtectedMaster) {
+      return res.status(403).json({
+        detail: 'This master admin account is protected and cannot be deleted.',
+      });
+    }
+
+    if (req.user && req.user.id === id) {
+      return res.status(400).json({ detail: 'You cannot delete your own account from here. Use profile or logout.' });
+    }
+
+    await users.deleteOne({ _id: uid });
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { listUsers, updateUser, deleteUser };

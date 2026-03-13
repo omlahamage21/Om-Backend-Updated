@@ -33,6 +33,18 @@ async function createGym(req, res, next) {
   }
 }
 
+/** Public list for registration (member/trainer) — no auth, returns id & name only */
+async function listGymsPublic(req, res, next) {
+  try {
+    const gyms = getCollection('gyms');
+    const docs = await gyms.find({}).sort({ name: 1 }).project({ name: 1 }).toArray();
+    const result = docs.map((d) => ({ id: d._id.toString(), name: d.name || 'Unnamed Gym' }));
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function listGyms(req, res, next) {
   try {
     const gyms = getCollection('gyms');
@@ -142,4 +154,4 @@ async function deleteGym(req, res, next) {
   }
 }
 
-module.exports = { createGym, listGyms, updateGym, getDashboard, deleteGym };
+module.exports = { createGym, listGyms, listGymsPublic, updateGym, getDashboard, deleteGym };

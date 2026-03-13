@@ -4,10 +4,11 @@ const validate = require('../middleware/validate');
 const asyncHandler = require('../middleware/asyncHandler');
 const { createGymSchema, updateGymSchema } = require('../validations/gym');
 const { authenticate, requireRoles } = require('../middleware/auth');
-const { createGym, listGyms, updateGym, getDashboard, deleteGym } = require('../controllers/gymController');
+const { createGym, listGyms, listGymsPublic, updateGym, getDashboard, deleteGym } = require('../controllers/gymController');
 
 const masterOnly = requireRoles('master_admin');
 
+router.get('/list-public', asyncHandler(listGymsPublic));
 router.post('/create', authenticate, masterOnly, validate(createGymSchema), asyncHandler(createGym));
 router.get('/list', authenticate, masterOnly, asyncHandler(listGyms));
 router.put('/:id', authenticate, masterOnly, validate(updateGymSchema), asyncHandler(updateGym));

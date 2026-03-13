@@ -1,5 +1,6 @@
 /**
  * Seeds the database with default gym and users: master_admin, gym_admin, trainer, member.
+ * Also seeds 5 gyms with 3 trainers and 10 members each (if not already present).
  * Run: npm run seed
  * Default password for all seed users: GymPoint@123
  */
@@ -125,6 +126,96 @@ const seedPlans = [
   },
 ];
 
+const seedTestimonials = [
+  {
+    name: 'Rajesh Kumar',
+    role: 'Gym Owner, PowerFit Mumbai',
+    text: 'GymPoint transformed how I manage my gym. The AI plans are a game-changer — members love the personalized experience!',
+    rating: 5,
+    image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&h=80&fit=crop&crop=face',
+    sort_order: 1,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    name: 'Priya Sharma',
+    role: 'Fitness Trainer',
+    text: 'I can now focus on training while GymPoint handles everything from diet plans to payment tracking. Absolutely brilliant!',
+    rating: 5,
+    image: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=80&h=80&fit=crop&crop=face',
+    sort_order: 2,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    name: 'Arjun Patel',
+    role: 'Gym Chain Manager',
+    text: 'Managing 5 gym locations from one dashboard is incredible. The analytics help me make data-driven decisions every day.',
+    rating: 5,
+    image: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=80&h=80&fit=crop&crop=face',
+    sort_order: 3,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    name: 'Neha Singh',
+    role: 'Owner, Flex Fitness Bangalore',
+    text: 'From member onboarding to AI-generated workout plans, everything is in one place. Our retention has improved significantly.',
+    rating: 5,
+    image: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=80&h=80&fit=crop&crop=face',
+    sort_order: 4,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    name: 'Vikram Reddy',
+    role: 'Founder, Iron Gym Hyderabad',
+    text: 'Best investment we made for our gym. Payment tracking and member management are seamless. Highly recommend GymPoint.',
+    rating: 5,
+    image: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&h=80&fit=crop&crop=face',
+    sort_order: 5,
+    created_at: now,
+    updated_at: now,
+  },
+];
+
+// 5 gyms to seed; each will get 3 trainers and 10 members (platform users with gym_id)
+const seedGymsWithStaff = [
+  { name: 'FitZone Gym', address: '123 Fitness Avenue, Andheri West, Mumbai' },
+  { name: 'PowerHouse Delhi', address: '45 Connaught Place, New Delhi' },
+  { name: 'Iron Gym Pune', address: '78 FC Road, Pune' },
+  { name: 'Flex Fitness Bangalore', address: '12 Koramangala 5th Block, Bangalore' },
+  { name: 'Alpha Gym Hyderabad', address: '56 Jubilee Hills, Hyderabad' },
+];
+
+function makeSeedTrainer(gymIndex, trainerIndex, gymId) {
+  return {
+    name: `Trainer ${trainerIndex} Gym${gymIndex + 1}`,
+    email: `seed_t${trainerIndex}_gym${gymIndex + 1}@seed.gympoint.com`,
+    hashed_password: hashedPassword,
+    role: 'trainer',
+    gym_id: gymId,
+    is_active: true,
+    email_verified: true,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+function makeSeedMember(gymIndex, memberIndex, gymId) {
+  return {
+    name: `Member ${memberIndex} Gym${gymIndex + 1}`,
+    email: `seed_m${memberIndex}_gym${gymIndex + 1}@seed.gympoint.com`,
+    hashed_password: hashedPassword,
+    role: 'member',
+    gym_id: gymId,
+    is_active: true,
+    email_verified: true,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
 async function seed() {
   const client = new MongoClient(config.mongodbUri);
   try {
@@ -133,6 +224,7 @@ async function seed() {
     const usersCol = db.collection('users');
     const gymsCol = db.collection('gyms');
     const plansCol = db.collection('plans');
+    const testimonialsCol = db.collection('testimonials');
 
     // Ensure pricing plans exist (idempotent)
     const existingPlans = await plansCol.countDocuments();
@@ -141,6 +233,15 @@ async function seed() {
       console.log('Seeded pricing plans for public pricing page.');
     } else {
       console.log('Pricing plans already exist, skipping plan seed.');
+    }
+
+    // Ensure testimonials exist (idempotent)
+    const existingTestimonials = await testimonialsCol.countDocuments();
+    if (existingTestimonials === 0) {
+      await testimonialsCol.insertMany(seedTestimonials);
+      console.log('Seeded 5 testimonials for home page (Loved by Gym Owners).');
+    } else {
+      console.log('Testimonials already exist, skipping testimonial seed.');
     }
 
     const existing = await usersCol.findOne({ email: seedUsers[0].email });
@@ -203,6 +304,48 @@ async function seed() {
         }
       );
       console.log('Protected master admin updated: ' + PROTECTED_MASTER_EMAIL);
+    }
+
+    // Ensure 5 gyms exist with 3 trainers and 10 members each (idempotent)
+    for (const g of seedGymsWithStaff) {
+      const found = await gymsCol.findOne({ name: g.name });
+      if (!found) {
+        await gymsCol.insertOne({
+          name: g.name,
+          address: g.address,
+          created_at: now,
+        });
+        console.log('Created gym: ' + g.name);
+      }
+    }
+    const allGyms = await gymsCol.find({}).sort({ _id: 1 }).toArray();
+    const gymsToPopulate = allGyms.slice(0, 5);
+
+    for (let gi = 0; gi < gymsToPopulate.length; gi++) {
+      const gym = gymsToPopulate[gi];
+      const gymId = gym._id;
+      const existingTrainers = await usersCol.countDocuments({ gym_id: gymId, role: 'trainer' });
+      const existingMembers = await usersCol.countDocuments({ gym_id: gymId, role: 'member' });
+      const trainersNeeded = Math.max(0, 3 - existingTrainers);
+      const membersNeeded = Math.max(0, 10 - existingMembers);
+      if (trainersNeeded === 0 && membersNeeded === 0) continue;
+      const toInsert = [];
+      for (let t = 1; t <= 3 && toInsert.filter((u) => u.role === 'trainer').length < trainersNeeded; t++) {
+        const email = `seed_t${t}_gym${gi + 1}@seed.gympoint.com`;
+        const exists = await usersCol.findOne({ email });
+        if (!exists) toInsert.push(makeSeedTrainer(gi, t, gymId));
+      }
+      for (let m = 1; m <= 10 && toInsert.filter((u) => u.role === 'member').length < membersNeeded; m++) {
+        const email = `seed_m${m}_gym${gi + 1}@seed.gympoint.com`;
+        const exists = await usersCol.findOne({ email });
+        if (!exists) toInsert.push(makeSeedMember(gi, m, gymId));
+      }
+      if (toInsert.length > 0) {
+        await usersCol.insertMany(toInsert);
+        const addedT = toInsert.filter((u) => u.role === 'trainer').length;
+        const addedM = toInsert.filter((u) => u.role === 'member').length;
+        console.log('Gym "' + gym.name + '": added ' + addedT + ' trainers, ' + addedM + ' members.');
+      }
     }
   } catch (err) {
     console.error('Seed failed:', err.message);

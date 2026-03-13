@@ -13,6 +13,7 @@ const {
   onboardingBodySchema,
 } = require('../validations/auth');
 const {
+  checkEmail,
   register,
   login,
   getGoogleAuthUrl,
@@ -24,6 +25,7 @@ const {
   resetPassword,
 } = require('../controllers/authController');
 
+router.get('/check-email', asyncHandler(checkEmail));
 router.post('/register', validateBody(registerBodySchema), asyncHandler(register));
 router.post('/login', validateBody(loginBodySchema), asyncHandler(login));
 router.get('/auth/google', getGoogleAuthUrl);
