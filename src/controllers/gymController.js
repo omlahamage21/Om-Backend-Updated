@@ -1,13 +1,45 @@
-const { getCollection, ObjectId, toId, toResponse, toResponseMany } = require('../db');
+const { getCollection, toId, toResponse, toResponseMany } = require('../db');
 
 const DEFAULT_PLAN = 'basic';
 const DEFAULT_STATUS = 'active';
+const DEFAULT_IS_VERIFIED = true;
+
+function verifiedGymsFilter() {
+  return {
+    $and: [
+      { $or: [{ is_verified: true }, { is_verified: { $exists: false } }] },
+      { $or: [{ status: 'active' }, { status: { $exists: false } }, { status: null }] },
+    ],
+  };
+}
+
+function extractCityFromAddress(address) {
+  if (!address || typeof address !== 'string') return null;
+  const parts = address
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  return parts[parts.length - 1];
+}
+
+function formatUptime(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m`;
+  return `${seconds}s`;
+}
 
 function normalizeGym(doc) {
   if (!doc) return null;
   const out = toResponse(doc);
   if (!out.plan) out.plan = DEFAULT_PLAN;
   if (!out.status) out.status = DEFAULT_STATUS;
+  if (out.is_verified === undefined) out.is_verified = DEFAULT_IS_VERIFIED;
   return out;
 }
 
@@ -18,12 +50,16 @@ async function createGym(req, res, next) {
       return res.status(400).json({ detail: 'Name is required' });
     }
     const gyms = getCollection('gyms');
+    const verifierId = req.user?.id ? toId(req.user.id) : null;
     const { insertedId } = await gyms.insertOne({
       name: name.trim(),
       address: address && address.trim() ? address.trim() : null,
       plan: plan || DEFAULT_PLAN,
       status: status || DEFAULT_STATUS,
       subscription_expiry: subscription_expiry ? new Date(subscription_expiry) : null,
+      is_verified: true,
+      verified_at: new Date(),
+      verified_by: verifierId,
       created_at: new Date(),
     });
     const doc = await gyms.findOne({ _id: insertedId });
@@ -37,9 +73,83 @@ async function createGym(req, res, next) {
 async function listGymsPublic(req, res, next) {
   try {
     const gyms = getCollection('gyms');
-    const docs = await gyms.find({}).sort({ name: 1 }).project({ name: 1 }).toArray();
+    const docs = await gyms.find(verifiedGymsFilter()).sort({ name: 1 }).project({ name: 1 }).toArray();
     const result = docs.map((d) => ({ id: d._id.toString(), name: d.name || 'Unnamed Gym' }));
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getPublicOverview(req, res, next) {
+  try {
+    const gyms = getCollection('gyms');
+    const members = getCollection('members');
+    const aiPlans = getCollection('ai_plans');
+
+    const verifiedGyms = await gyms
+      .find(verifiedGymsFilter())
+      .sort({ verified_at: -1, created_at: -1, name: 1 })
+      .toArray();
+
+    const gymIds = verifiedGyms.map((g) => g._id);
+    const memberCountsMap = {};
+    let totalActiveMembers = 0;
+
+    if (gymIds.length > 0) {
+      const memberCounts = await members
+        .aggregate([
+          {
+            $match: {
+              gym_id: { $in: gymIds },
+              $or: [{ status: 'active' }, { status: { $exists: false } }, { status: null }],
+            },
+          },
+          { $group: { _id: '$gym_id', count: { $sum: 1 } } },
+        ])
+        .toArray();
+
+      for (const row of memberCounts) {
+        const key = row._id ? row._id.toString() : '';
+        const count = Number(row.count) || 0;
+        memberCountsMap[key] = count;
+        totalActiveMembers += count;
+      }
+    }
+
+    const cities = new Set();
+    const verifiedGymsOut = verifiedGyms.map((gym) => {
+      const id = gym._id.toString();
+      const city = extractCityFromAddress(gym.address);
+      if (city) cities.add(city);
+      return {
+        id,
+        name: gym.name || 'Unnamed Gym',
+        address: gym.address || null,
+        city,
+        member_count: memberCountsMap[id] || 0,
+        is_verified: true,
+        verified_at: gym.verified_at || null,
+      };
+    });
+
+    const aiPlansGenerated = await aiPlans.countDocuments({});
+    const uptimeSeconds = Math.floor(process.uptime());
+
+    res.json({
+      stats: {
+        gyms_onboarded: verifiedGymsOut.length,
+        active_members: totalActiveMembers,
+        ai_plans_generated: aiPlansGenerated,
+        uptime_seconds: uptimeSeconds,
+        uptime_display: formatUptime(uptimeSeconds),
+      },
+      coverage: {
+        cities_count: cities.size,
+        cities: Array.from(cities),
+      },
+      verified_gyms: verifiedGymsOut,
+    });
   } catch (err) {
     next(err);
   }
@@ -75,13 +185,23 @@ async function updateGym(req, res, next) {
     const gym = await gyms.findOne({ _id: gid });
     if (!gym) return res.status(404).json({ detail: 'Gym not found' });
 
-    const { name, address, plan, status, subscription_expiry } = req.body;
+    const { name, address, plan, status, subscription_expiry, is_verified } = req.body;
     const update = {};
     if (name !== undefined) update.name = name.trim();
     if (address !== undefined) update.address = address && address.trim() ? address.trim() : null;
     if (plan !== undefined) update.plan = plan;
     if (status !== undefined) update.status = status;
     if (subscription_expiry !== undefined) update.subscription_expiry = subscription_expiry ? new Date(subscription_expiry) : null;
+    if (is_verified !== undefined) {
+      update.is_verified = is_verified;
+      if (is_verified) {
+        update.verified_at = new Date();
+        update.verified_by = req.user?.id ? toId(req.user.id) : null;
+      } else {
+        update.verified_at = null;
+        update.verified_by = null;
+      }
+    }
     if (Object.keys(update).length === 0) {
       return res.json(normalizeGym(gym));
     }
@@ -154,4 +274,12 @@ async function deleteGym(req, res, next) {
   }
 }
 
-module.exports = { createGym, listGyms, listGymsPublic, updateGym, getDashboard, deleteGym };
+module.exports = {
+  createGym,
+  listGyms,
+  listGymsPublic,
+  getPublicOverview,
+  updateGym,
+  getDashboard,
+  deleteGym,
+};

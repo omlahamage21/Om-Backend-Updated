@@ -71,6 +71,11 @@ async function register(req, res, next) {
       const { insertedId } = await gyms.insertOne({
         name: gym_name.trim(),
         address,
+        plan: 'basic',
+        status: 'active',
+        is_verified: false,
+        verified_at: null,
+        verified_by: null,
         created_at: new Date(),
       });
       gymId = insertedId;
@@ -80,7 +85,7 @@ async function register(req, res, next) {
       const gid = toId(bodyGymId);
       if (gid) {
         const gym = await gyms.findOne({ _id: gid });
-        if (gym) gymId = gid;
+        if (gym && gym.is_verified !== false && gym.status !== 'suspended') gymId = gid;
       }
     }
 
@@ -325,6 +330,11 @@ async function completeOnboarding(req, res, next) {
       const { insertedId } = await gyms.insertOne({
         name: gym_name.trim(),
         address: gym_location && gym_location.trim() ? gym_location.trim() : null,
+        plan: 'basic',
+        status: 'active',
+        is_verified: false,
+        verified_at: null,
+        verified_by: null,
         created_at: new Date(),
       });
       gymId = insertedId;
@@ -455,9 +465,20 @@ async function verifyEmail(req, res, next) {
 
 async function forgotPassword(req, res, next) {
   try {
-    const { email } = req.body;
+    const email = (req.body?.email || '').toString().trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ detail: 'Email is required' });
+    }
+
+    const isDev = config.nodeEnv === 'development';
+    if (!isEmailConfigured() && !isDev) {
+      return res.status(503).json({
+        detail: 'Password reset email service is not configured. Please set SMTP_USER, SMTP_PASS, and EMAIL_FROM.',
+      });
+    }
+
     const users = getCollection('users');
-    const user = await users.findOne({ email: email.trim() });
+    const user = await users.findOne({ email });
 
     if (user) {
       const resets = getCollection('password_resets');
@@ -477,17 +498,22 @@ async function forgotPassword(req, res, next) {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('Failed to send password reset email:', err.message, err.response ? err.response : '');
-        if (config.nodeEnv === 'development') {
-          // In development, log the code so user can still reset password
-          // eslint-disable-next-line no-console
-          console.log('\n[GymPoint] Password reset email failed. Use this code on reset-password page:');
-          // eslint-disable-next-line no-console
-          console.log(`  Email: ${user.email}  |  Code: ${code}  |  URL: ${resetUrl}\n`);
-        } else if (isEmailConfigured()) {
+
+        if (!isDev) {
           return res.status(503).json({
             detail: 'We could not send the password reset email. Please try again later or contact support.',
           });
         }
+
+        // eslint-disable-next-line no-console
+        console.log('\n[GymPoint] Dev fallback: password reset email failed, using reset code directly:');
+        // eslint-disable-next-line no-console
+        console.log(`  Email: ${user.email}  |  Code: ${code}  |  URL: ${resetUrl}\n`);
+
+        return res.json({
+          detail: 'Development mode: email delivery failed. Use the reset code from backend logs.',
+          dev_fallback: true,
+        });
       }
     }
 
@@ -501,13 +527,14 @@ async function forgotPassword(req, res, next) {
 
 async function resetPassword(req, res, next) {
   try {
-    const { email, code, new_password } = req.body;
+    const email = (req.body?.email || '').toString().trim().toLowerCase();
+    const { code, new_password } = req.body;
     if (!new_password || new_password.length < 6) {
       return res.status(400).json({ detail: 'Password must be at least 6 characters' });
     }
 
     const users = getCollection('users');
-    const user = await users.findOne({ email: email.trim() });
+    const user = await users.findOne({ email });
     if (!user) {
       return res.status(400).json({ detail: 'Invalid email or code' });
     }
