@@ -23,6 +23,7 @@ const updateGymSchema = {
     plan: planEnum,
     status: statusEnum,
     subscription_expiry: Joi.date().iso().allow(null).optional(),
+    is_verified: Joi.boolean().optional(),
   }).min(1),
 };
 

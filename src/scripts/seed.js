@@ -87,7 +87,7 @@ const seedPlans = [
     period_label: '/month',
     annual_display: '₹29,990/year (save 17%)',
     annual_display_alt: 'Billed annually as ₹29,990',
-    description: 'Best for growing gyms in cities like Mumbai, Delhi, and Bengaluru that want AI-powered experiences.',
+    description: 'Best for growing gyms in cities like Pune, Delhi, and Bengaluru that want AI-powered experiences.',
     features: [
       'Up to 600 active members',
       'Advanced revenue & member analytics',
@@ -129,7 +129,7 @@ const seedPlans = [
 const seedTestimonials = [
   {
     name: 'Rajesh Kumar',
-    role: 'Gym Owner, PowerFit Mumbai',
+    role: 'Gym Owner, PowerFit Pune',
     text: 'GymPoint transformed how I manage my gym. The AI plans are a game-changer — members love the personalized experience!',
     rating: 5,
     image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&h=80&fit=crop&crop=face',
@@ -181,12 +181,54 @@ const seedTestimonials = [
 
 // 5 gyms to seed; each will get 3 trainers and 10 members (platform users with gym_id)
 const seedGymsWithStaff = [
-  { name: 'FitZone Gym', address: '123 Fitness Avenue, Andheri West, Mumbai' },
+  { name: 'FitZone Gym', address: '123 Fitness Avenue, Hinjewadi, Pune' },
   { name: 'PowerHouse Delhi', address: '45 Connaught Place, New Delhi' },
   { name: 'Iron Gym Pune', address: '78 FC Road, Pune' },
   { name: 'Flex Fitness Bangalore', address: '12 Koramangala 5th Block, Bangalore' },
   { name: 'Alpha Gym Hyderabad', address: '56 Jubilee Hills, Hyderabad' },
 ];
+
+const memberFirstNames = ['Aarav', 'Vihaan', 'Arjun', 'Kabir', 'Ishaan', 'Vivaan', 'Aditya', 'Sai', 'Rohan', 'Karan'];
+const memberLastNames = ['Sharma', 'Patel', 'Singh', 'Gupta', 'Verma', 'Reddy', 'Iyer', 'Mehta', 'Nair', 'Khan'];
+
+function makeSeedMemberDocument(gymIndex, memberIndex, gymId, gymName) {
+  const firstName = memberFirstNames[(gymIndex + memberIndex) % memberFirstNames.length];
+  const lastName = memberLastNames[(gymIndex * 3 + memberIndex) % memberLastNames.length];
+  const name = `${firstName} ${lastName}`;
+  const email = `seed_member_${gymIndex + 1}_${memberIndex + 1}@seed.gympoint.com`;
+  const joinMonth = (memberIndex % 9) + 1;
+  const createdAt = new Date(Date.UTC(2026, joinMonth, Math.min(28, memberIndex + 1), 8, 30, 0));
+
+  return {
+    gym_id: gymId,
+    name,
+    email,
+    phone: `+91 98${String(gymIndex + 1).padStart(2, '0')}${String(memberIndex + 1).padStart(4, '0')}`,
+    status: 'active',
+    city: gymName.includes('Mumbai') ? 'Mumbai' : gymName.includes('Delhi') ? 'Delhi' : gymName.includes('Pune') ? 'Pune' : gymName.includes('Bangalore') ? 'Bangalore' : 'Hyderabad',
+    created_at: createdAt,
+  };
+}
+
+function makeSeedAiPlan(memberDoc, gymName, memberIndex) {
+  const goals = ['Fat Loss', 'Muscle Gain', 'Strength Building', 'Mobility', 'General Fitness'];
+  const preferences = ['Vegetarian', 'High Protein', 'Balanced Meals', 'Low Carb', 'Performance Focus'];
+  const goal = goals[memberIndex % goals.length];
+  const preference = preferences[(memberIndex + gymName.length) % preferences.length];
+  const createdAt = new Date(Date.UTC(2026, (memberIndex % 9) + 1, Math.min(28, memberIndex + 1), 10, 0, 0));
+
+  return {
+    member_id: memberDoc._id,
+    gym_id: memberDoc.gym_id,
+    goal,
+    preferences: preference,
+    workout_plan: `AI-generated workout plan for ${memberDoc.name} focusing on ${goal.toLowerCase()}.`,
+    meal_plan: `AI-generated meal plan for ${memberDoc.name} with ${preference.toLowerCase()} meals.`,
+    created_by: null,
+    created_at: createdAt,
+    updated_at: createdAt,
+  };
+}
 
 function makeSeedTrainer(gymIndex, trainerIndex, gymId) {
   return {
@@ -223,6 +265,8 @@ async function seed() {
     const db = client.db(config.mongodbDbName);
     const usersCol = db.collection('users');
     const gymsCol = db.collection('gyms');
+    const membersCol = db.collection('members');
+    const aiPlansCol = db.collection('ai_plans');
     const plansCol = db.collection('plans');
     const testimonialsCol = db.collection('testimonials');
 
@@ -250,7 +294,7 @@ async function seed() {
     } else {
       const { insertedId: gymId } = await gymsCol.insertOne({
         name: 'FitZone Gym',
-        address: '123 Fitness Avenue, Andheri West, Mumbai',
+        address: '123 Fitness Avenue, Hinjewadi, Pune',
         created_at: now,
       });
 
@@ -345,6 +389,47 @@ async function seed() {
         const addedT = toInsert.filter((u) => u.role === 'trainer').length;
         const addedM = toInsert.filter((u) => u.role === 'member').length;
         console.log('Gym "' + gym.name + '": added ' + addedT + ' trainers, ' + addedM + ' members.');
+      }
+    }
+
+    // Seed public homepage metrics with real member and AI plan records.
+    const seedMembersExistingCount = await membersCol.countDocuments({});
+    if (seedMembersExistingCount === 0) {
+      const memberDocs = [];
+      for (let gi = 0; gi < gymsToPopulate.length; gi++) {
+        const gym = gymsToPopulate[gi];
+        for (let mi = 0; mi < 10; mi++) {
+          memberDocs.push(makeSeedMemberDocument(gi, mi, gym._id, gym.name || 'Gym'));
+        }
+      }
+      const insertedMembers = await membersCol.insertMany(memberDocs);
+      console.log('Seeded member records for homepage metrics: ' + insertedMembers.insertedCount + ' members.');
+
+      const memberRecords = await membersCol.find({}).sort({ created_at: 1 }).toArray();
+      const aiPlanDocs = memberRecords.map((memberDoc, index) => {
+        const gymName = gymsToPopulate.find((gym) => gym._id.toString() === memberDoc.gym_id.toString())?.name || 'Gym';
+        return makeSeedAiPlan(memberDoc, gymName, index);
+      });
+      if (aiPlanDocs.length > 0) {
+        const insertedPlans = await aiPlansCol.insertMany(aiPlanDocs);
+        console.log('Seeded AI plan history for homepage metrics: ' + insertedPlans.insertedCount + ' plans.');
+      }
+    } else {
+      console.log('Member records already exist, skipping member metric seed.');
+
+      const existingPlansCount = await aiPlansCol.countDocuments({});
+      if (existingPlansCount === 0) {
+        const memberRecords = await membersCol.find({}).sort({ created_at: 1 }).toArray();
+        const aiPlanDocs = memberRecords.map((memberDoc, index) => {
+          const gymName = gymsToPopulate.find((gym) => gym._id.toString() === memberDoc.gym_id.toString())?.name || 'Gym';
+          return makeSeedAiPlan(memberDoc, gymName, index);
+        });
+        if (aiPlanDocs.length > 0) {
+          const insertedPlans = await aiPlansCol.insertMany(aiPlanDocs);
+          console.log('Seeded AI plan history for homepage metrics: ' + insertedPlans.insertedCount + ' plans.');
+        }
+      } else {
+        console.log('AI plan records already exist, skipping AI plan metric seed.');
       }
     }
   } catch (err) {
