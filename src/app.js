@@ -155,6 +155,16 @@ app.use('/ai', aiRoutes);
 app.use('/razorpay', razorpayRoutes);
 app.use('/testimonials', testimonialsRoutes);
 
+// 404 handler for undefined routes
+app.use((req, res) => {
+  console.error(`[404] User attempted to access non-existent route: ${req.method} ${req.path}`);
+  res.status(404).json({
+    detail: `Route not found: ${req.method} ${req.path}`,
+    path: req.path,
+    method: req.method,
+  });
+});
+
 app.use(errorHandler);
 
 module.exports = app;
