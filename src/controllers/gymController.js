@@ -50,16 +50,17 @@ async function createGym(req, res, next) {
       return res.status(400).json({ detail: 'Name is required' });
     }
     const gyms = getCollection('gyms');
-    const verifierId = req.user?.id ? toId(req.user.id) : null;
+    const createdById = req.user?.id ? toId(req.user.id) : null;
     const { insertedId } = await gyms.insertOne({
       name: name.trim(),
       address: address && address.trim() ? address.trim() : null,
       plan: plan || DEFAULT_PLAN,
       status: status || DEFAULT_STATUS,
       subscription_expiry: subscription_expiry ? new Date(subscription_expiry) : null,
-      is_verified: true,
-      verified_at: new Date(),
-      verified_by: verifierId,
+      is_verified: false,
+      verified_at: null,
+      verified_by: null,
+      created_by: createdById,
       created_at: new Date(),
     });
     const doc = await gyms.findOne({ _id: insertedId });
@@ -213,6 +214,90 @@ async function updateGym(req, res, next) {
   }
 }
 
+async function listPendingGyms(req, res, next) {
+  try {
+    const gyms = getCollection('gyms');
+    const docs = await gyms
+      .find({ is_verified: false })
+      .sort({ created_at: -1 })
+      .toArray();
+    const result = docs.map((d) => ({
+      id: d._id.toString(),
+      name: d.name,
+      address: d.address,
+      city: extractCityFromAddress(d.address),
+      plan: d.plan || DEFAULT_PLAN,
+      status: d.status || DEFAULT_STATUS,
+      created_at: d.created_at,
+      created_by: d.created_by,
+    }));
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function verifyGym(req, res, next) {
+  try {
+    const { id } = req.params;
+    const gid = toId(id);
+    if (!gid) return res.status(404).json({ detail: 'Gym not found' });
+    const gyms = getCollection('gyms');
+    const gym = await gyms.findOne({ _id: gid });
+    if (!gym) return res.status(404).json({ detail: 'Gym not found' });
+    
+    const verifierId = req.user?.id ? toId(req.user.id) : null;
+    await gyms.updateOne(
+      { _id: gid },
+      {
+        $set: {
+          is_verified: true,
+          verified_at: new Date(),
+          verified_by: verifierId,
+        },
+      }
+    );
+    const doc = await gyms.findOne({ _id: gid });
+    res.json({
+      message: `Gym "${doc.name}" has been verified successfully`,
+      gym: normalizeGym(doc),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function rejectGym(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const gid = toId(id);
+    if (!gid) return res.status(404).json({ detail: 'Gym not found' });
+    const gyms = getCollection('gyms');
+    const gym = await gyms.findOne({ _id: gid });
+    if (!gym) return res.status(404).json({ detail: 'Gym not found' });
+    
+    await gyms.updateOne(
+      { _id: gid },
+      {
+        $set: {
+          is_verified: false,
+          rejection_reason: reason || 'Rejected by admin',
+          rejected_at: new Date(),
+          rejected_by: req.user?.id ? toId(req.user.id) : null,
+        },
+      }
+    );
+    const doc = await gyms.findOne({ _id: gid });
+    res.json({
+      message: `Gym "${doc.name}" has been rejected`,
+      gym: normalizeGym(doc),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function getDashboard(req, res, next) {
   try {
     const gymId = req.user.gym_id;
@@ -222,6 +307,8 @@ async function getDashboard(req, res, next) {
     const payments = getCollection('payments');
 
     const totalGyms = await gyms.countDocuments();
+    const pendingGymsCount = await gyms.countDocuments({ is_verified: false });
+    const verifiedGymsCount = await gyms.countDocuments({ is_verified: true });
 
     let totalMembers, totalPayments, activeMemberships;
     if (gymId) {
@@ -251,6 +338,8 @@ async function getDashboard(req, res, next) {
     res.json({
       total_members: totalMembers,
       total_gyms: totalGyms,
+      verified_gyms: verifiedGymsCount,
+      pending_gyms: pendingGymsCount,
       total_payments: totalPayments,
       active_memberships: activeMemberships,
     });
@@ -282,4 +371,7 @@ module.exports = {
   updateGym,
   getDashboard,
   deleteGym,
+  listPendingGyms,
+  verifyGym,
+  rejectGym,
 };
