@@ -28,7 +28,7 @@ const {
 router.get('/check-email', asyncHandler(checkEmail));
 router.post('/register', validateBody(registerBodySchema), asyncHandler(register));
 router.post('/login', validateBody(loginBodySchema), asyncHandler(login));
-router.get('/auth/google', getGoogleAuthUrl);
+router.get('/auth/google', asyncHandler(getGoogleAuthUrl));
 router.get('/auth/google/callback', asyncHandler(googleCallback));
 router.patch('/auth/onboarding', authenticate, validateBody(onboardingBodySchema), asyncHandler(completeOnboarding));
 router.post('/resend-verification', validateBody(resendVerificationBodySchema), asyncHandler(resendVerification));

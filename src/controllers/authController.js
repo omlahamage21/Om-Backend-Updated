@@ -202,13 +202,15 @@ async function login(req, res, next) {
   }
 }
 
-function getGoogleAuthUrl(req, res, next) {
+async function getGoogleAuthUrl(req, res, next) {
   try {
     const frontendCallback = `${config.appBaseUrl}/auth/callback`;
     if (!config.googleClientId || !config.googleClientSecret) {
+      console.error('[OAuth Error] Google credentials not configured');
       return res.redirect(`${frontendCallback}#error=not_configured`);
     }
     const redirectUri = `${config.backendPublicUrl}/auth/google/callback`;
+    console.log('[OAuth] Initiating Google auth flow:', { redirectUri });
     const state = jwt.sign(
       { r: crypto.randomBytes(16).toString('hex'), t: Date.now() },
       config.secretKey,
@@ -227,6 +229,7 @@ function getGoogleAuthUrl(req, res, next) {
     });
     res.redirect(url);
   } catch (err) {
+    console.error('[OAuth Error] Failed to generate auth URL:', err.message);
     next(err);
   }
 }
@@ -235,14 +238,19 @@ async function googleCallback(req, res, next) {
   try {
     const { code, state } = req.query;
     const frontendCallback = `${config.appBaseUrl}/auth/callback`;
+    console.log('[OAuth Callback] Received request');
+    
     if (!code || typeof code !== 'string') {
+      console.error('[OAuth Callback] Missing or invalid code');
       return res.redirect(`${frontendCallback}#error=missing_code`);
     }
+    
     let decoded;
     try {
       decoded = jwt.verify(state, config.secretKey);
       if (!decoded || !decoded.r) throw new Error('Invalid state');
-    } catch {
+    } catch (err) {
+      console.error('[OAuth Callback] Invalid state:', err.message);
       return res.redirect(`${frontendCallback}#error=invalid_state`);
     }
 
@@ -252,6 +260,7 @@ async function googleCallback(req, res, next) {
       config.googleClientSecret,
       redirectUri
     );
+    
     const { tokens } = await client.getToken({ code, redirect_uri: redirectUri });
     client.setCredentials({ tokens });
     const ticket = await client.verifyIdToken({
@@ -261,15 +270,19 @@ async function googleCallback(req, res, next) {
     const payload = ticket.getPayload();
     const email = payload.email && payload.email.trim();
     const name = (payload.name || payload.given_name || email || 'User').trim();
+    
     if (!email) {
+      console.error('[OAuth Callback] No email from Google payload');
       return res.redirect(`${frontendCallback}#error=no_email`);
     }
 
+    console.log('[OAuth Callback] Processing user:', email);
     const users = getCollection('users');
     let user = await users.findOne({ email });
     const now = new Date();
 
     if (!user) {
+      console.log('[OAuth Callback] Creating new user:', email);
       const { insertedId } = await users.insertOne({
         name,
         email,
@@ -286,8 +299,10 @@ async function googleCallback(req, res, next) {
       user = await users.findOne({ _id: insertedId }, { projection: { hashed_password: 0 } });
     } else {
       if (user.auth_provider !== 'google' && user.hashed_password) {
+        console.error('[OAuth Callback] Email exists with different auth provider:', email);
         return res.redirect(`${frontendCallback}#error=email_exists`);
       }
+      console.log('[OAuth Callback] Updating existing user:', email);
       await users.updateOne(
         { _id: user._id },
         { $set: { name, updated_at: now, auth_provider: 'google' } }
@@ -298,8 +313,10 @@ async function googleCallback(req, res, next) {
     const accessToken = signToken(user);
     const onboardingRequired = user.onboarding_completed === false;
     const hash = `token=${encodeURIComponent(accessToken)}&onboarding_required=${onboardingRequired}`;
+    console.log('[OAuth Callback] Redirecting to frontend:', `${frontendCallback}#${hash.substring(0, 50)}...`);
     res.redirect(`${frontendCallback}#${hash}`);
   } catch (err) {
+    console.error('[OAuth Callback] Error:', err.message);
     const frontendCallback = `${config.appBaseUrl}/auth/callback`;
     res.redirect(`${frontendCallback}#error=server_error`);
     next(err);
