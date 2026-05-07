@@ -14,7 +14,12 @@ module.exports = {
     : ['http://localhost:5173'],
   mongodbUri: trim(process.env.MONGODB_URI) || 'mongodb://localhost:27017',
   mongodbDbName: trim(process.env.MONGODB_DB_NAME) || 'gympoint',
-  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '100', 10),
+  /** Per IP per window (see app.js). SPAs + auth polling burn through low limits; dev default is lenient. */
+  rateLimitMax: parseInt(
+    process.env.RATE_LIMIT_MAX ||
+      (trim(process.env.NODE_ENV) === 'production' ? '300' : '5000'),
+    10,
+  ),
   smtpHost: trim(process.env.SMTP_HOST) || 'smtp.gmail.com',
   smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
   smtpSecure: process.env.SMTP_SECURE === 'true',

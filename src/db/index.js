@@ -47,6 +47,10 @@ function toResponse(doc) {
   const out = { ...rest, id: _id.toString() };
   if (out.gym_id && out.gym_id.toString) out.gym_id = out.gym_id.toString();
   if (out.member_id && out.member_id.toString) out.member_id = out.member_id.toString();
+  if (out.trainer_id && out.trainer_id.toString) out.trainer_id = out.trainer_id.toString();
+  if (out.created_by && out.created_by.toString) out.created_by = out.created_by.toString();
+  if (out.actor_id && out.actor_id.toString) out.actor_id = out.actor_id.toString();
+  if (out.entity_id && out.entity_id.toString) out.entity_id = out.entity_id.toString();
   return out;
 }
 

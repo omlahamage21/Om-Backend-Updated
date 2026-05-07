@@ -47,7 +47,55 @@ async function uploadProfileImage({ dataUrl, publicId }) {
   };
 }
 
+async function uploadGymBusinessPhoto({ dataUrl, publicId }) {
+  if (!ensureConfigured()) {
+    const err = new Error('Cloudinary is not configured');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const folder = (config.cloudinaryFolder || 'gympoint/profiles').replace(/\/+$/, '') + '/gyms';
+  const uploadOptions = {
+    folder,
+    public_id: publicId,
+    overwrite: true,
+    resource_type: 'image',
+    transformation: [{ width: 1600, crop: 'limit', quality: 'auto', fetch_format: 'auto' }],
+  };
+
+  const result = await cloudinary.uploader.upload(dataUrl, uploadOptions);
+  return {
+    url: result.secure_url,
+    publicId: result.public_id,
+  };
+}
+
+async function uploadGymLogo({ dataUrl, publicId }) {
+  if (!ensureConfigured()) {
+    const err = new Error('Cloudinary is not configured');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const folder = (config.cloudinaryFolder || 'gympoint/profiles').replace(/\/+$/, '') + '/gyms/logos';
+  const uploadOptions = {
+    folder,
+    public_id: publicId,
+    overwrite: true,
+    resource_type: 'image',
+    transformation: [{ width: 512, height: 512, crop: 'fill', gravity: 'auto', quality: 'auto', fetch_format: 'auto' }],
+  };
+
+  const result = await cloudinary.uploader.upload(dataUrl, uploadOptions);
+  return {
+    url: result.secure_url,
+    publicId: result.public_id,
+  };
+}
+
 module.exports = {
   isCloudinaryConfigured,
   uploadProfileImage,
+  uploadGymBusinessPhoto,
+  uploadGymLogo,
 };

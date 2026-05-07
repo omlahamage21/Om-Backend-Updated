@@ -38,6 +38,12 @@ async function run() {
     results.push({ name: 'GET /health', status: r2.status, ok: ok2, detail: r2.data?.database ?? r2.data?.detail });
     console.log(ok2 ? '✓ GET /health' : '✗ GET /health', r2.status, r2.data?.database ?? '');
 
+    // 2b. GET /plans/public (marketing pricing; no auth)
+    const r2b = await request('GET', '/plans/public');
+    const ok2b = r2b.status === 200 && Array.isArray(r2b.data);
+    results.push({ name: 'GET /plans/public', status: r2b.status, ok: ok2b, detail: ok2b ? `count: ${r2b.data.length}` : '' });
+    console.log(ok2b ? '✓ GET /plans/public' : '✗ GET /plans/public', r2b.status, ok2b ? `(${r2b.data.length} plans)` : r2b.data);
+
     // 3. POST /login (seed user)
     const r3 = await request('POST', '/login', { email: 'admin@gympoint.com', password: 'GymPoint@123' });
     const ok3 = r3.status === 200 && r3.data?.token && r3.data?.user;
@@ -81,7 +87,9 @@ async function run() {
       password: 'TestPass123',
       role: 'member',
     });
-    const ok8 = r8.status === 201 && r8.data?.id;
+    const ok8 =
+      r8.status === 201 &&
+      ((r8.data?.requires_verification === true && r8.data?.email) || r8.data?.id);
     results.push({ name: 'POST /register', status: r8.status, ok: ok8, detail: ok8 ? '' : r8.data?.detail });
     console.log(ok8 ? '✓ POST /register' : '✗ POST /register', r8.status, ok8 ? '' : r8.data?.detail || r8.data);
   } catch (err) {

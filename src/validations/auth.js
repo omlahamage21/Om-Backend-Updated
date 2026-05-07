@@ -62,6 +62,8 @@ const onboardingBodySchema = Joi.object({
   }),
   gym_name: Joi.string().max(255).trim().allow('', null).optional(),
   gym_location: Joi.string().max(500).trim().allow('', null).optional(),
+  gym_id: Joi.string().allow('', null).optional(),
+  phone: Joi.string().max(40).trim().allow('', null).optional(),
 });
 
 module.exports = {

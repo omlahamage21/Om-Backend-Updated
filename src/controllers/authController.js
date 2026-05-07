@@ -26,6 +26,7 @@ function toUserResponse(user) {
     role: user.role,
     gym_id: user.gym_id ? user.gym_id.toString() : undefined,
     onboarding_completed: user.onboarding_completed !== false,
+    profile_image_url: user.profile_image_url || null,
   };
 }
 
@@ -49,7 +50,7 @@ async function checkEmail(req, res, next) {
 
 async function register(req, res, next) {
   try {
-    const { name, email, password, role = 'member', gym_name, gym_location, gym_id: bodyGymId } = req.body;
+    const { name, email, password, phone, role = 'member', gym_name, gym_location, gym_id: bodyGymId } = req.body;
     if (!name || !email || !password) {
       return res.status(400).json({ detail: 'Name, email and password are required' });
     }
@@ -65,6 +66,7 @@ async function register(req, res, next) {
     }
 
     let gymId = null;
+    let createdGymId = null;
     if (normalizedRole === 'gym_admin' && gym_name) {
       const gyms = getCollection('gyms');
       const address = gym_location && String(gym_location).trim() ? String(gym_location).trim() : null;
@@ -79,6 +81,7 @@ async function register(req, res, next) {
         created_at: new Date(),
       });
       gymId = insertedId;
+      createdGymId = insertedId;
     }
     if ((normalizedRole === 'trainer' || normalizedRole === 'member') && bodyGymId) {
       const gyms = getCollection('gyms');
@@ -95,13 +98,40 @@ async function register(req, res, next) {
       name,
       email,
       hashed_password: hashedPassword,
+      phone: phone !== undefined ? (String(phone).trim() || null) : null,
       role: normalizedRole,
       gym_id: gymId,
       is_active: true,
       email_verified: false,
+      approval_status: normalizedRole === 'trainer' || normalizedRole === 'member' ? 'pending' : 'approved',
+      approved_at: null,
+      approved_by: null,
+      rejected_at: null,
+      rejected_by: null,
+      rejection_reason: null,
       created_at: now,
       updated_at: now,
     });
+
+    // Backfill gym ownership metadata for master-admin review (registration creates the gym before the user exists).
+    if (createdGymId) {
+      try {
+        const gyms = getCollection('gyms');
+        await gyms.updateOne(
+          { _id: createdGymId },
+          {
+            $set: {
+              created_by: insertedId,
+              created_by_name: name,
+              created_by_email: email,
+              updated_at: now,
+            },
+          }
+        );
+      } catch {
+        // Non-blocking; gym still exists and can be verified by master admin.
+      }
+    }
 
     const user = await users.findOne(
       { _id: insertedId },
@@ -179,6 +209,67 @@ async function login(req, res, next) {
       });
     }
 
+    const approval = user.approval_status || 'approved';
+    if ((user.role === 'trainer' || user.role === 'member') && approval !== 'approved') {
+      return res.status(403).json({
+        detail: approval === 'rejected'
+          ? 'Your account was rejected by the gym admin. Please contact the gym for help.'
+          : 'Your account is pending approval by the gym admin. Please wait for approval to sign in.',
+        approval_status: approval,
+      });
+    }
+
+    // Expiry enforcement: trainer/member access expires (effective = min(user.access_expires_at, gym.subscription_expiry)).
+    if ((user.role === 'trainer' || user.role === 'member') && user.gym_id) {
+      const gyms = getCollection('gyms');
+      const gym = await gyms.findOne({ _id: toId(user.gym_id) }, { projection: { subscription_expiry: 1 } });
+      const userExp = user.access_expires_at ? new Date(user.access_expires_at) : null;
+      const gymExp = gym?.subscription_expiry ? new Date(gym.subscription_expiry) : null;
+      const candidates = [userExp, gymExp].filter((d) => d && !Number.isNaN(d.getTime()));
+      const effective = candidates.length ? new Date(Math.min(...candidates.map((d) => d.getTime()))) : null;
+      if (effective && effective.getTime() < Date.now()) {
+        return res.status(403).json({
+          detail: 'Your account access has expired. Please contact your gym admin.',
+          access_expires_at: effective.toISOString(),
+          access_status: 'expired',
+        });
+      }
+    }
+
+    // Gym trial: start 14-day trial on first gym_admin login (idempotent).
+    if (user.role === 'gym_admin' && user.gym_id) {
+      try {
+        const gyms = getCollection('gyms');
+        const gid = toId(user.gym_id);
+        if (gid) {
+          const gym = await gyms.findOne(
+            { _id: gid },
+            { projection: { trial_started_at: 1, trial_expires_at: 1, subscription_expiry: 1, plan_id: 1 } }
+          );
+          const hasActiveSub =
+            gym?.subscription_expiry && new Date(gym.subscription_expiry).getTime() > Date.now();
+          const hasTrial = Boolean(gym?.trial_started_at && gym?.trial_expires_at);
+
+          if (!hasActiveSub && !hasTrial) {
+            const now = new Date();
+            const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+            await gyms.updateOne(
+              { _id: gid },
+              {
+                $set: {
+                  trial_started_at: now,
+                  trial_expires_at: expires,
+                  updated_at: now,
+                },
+              }
+            );
+          }
+        }
+      } catch {
+        // Non-blocking: login must still succeed.
+      }
+    }
+
     const secretKey = config.secretKey || 'change_me';
     const payload = { sub: user._id.toString(), role: user.role };
     const expiresIn = config.accessTokenExpireMinutes * 60;
@@ -195,6 +286,7 @@ async function login(req, res, next) {
         role: user.role,
         gym_id: user.gym_id ? user.gym_id.toString() : undefined,
         onboarding_completed: user.onboarding_completed !== false,
+        profile_image_url: user.profile_image_url || null,
       },
     });
   } catch (err) {
@@ -335,7 +427,7 @@ async function completeOnboarding(req, res, next) {
       return res.status(400).json({ detail: 'Onboarding already completed.' });
     }
 
-    const { role, gym_name, gym_location } = req.body;
+    const { role, gym_name, gym_location, gym_id, phone } = req.body;
     const normalizedRole = ROLES.includes(role) ? role : 'member';
     if (normalizedRole === 'master_admin') {
       return res.status(400).json({ detail: 'Invalid role for onboarding.' });
@@ -347,6 +439,7 @@ async function completeOnboarding(req, res, next) {
       const { insertedId } = await gyms.insertOne({
         name: gym_name.trim(),
         address: gym_location && gym_location.trim() ? gym_location.trim() : null,
+        logo_url: null,
         plan: 'basic',
         status: 'active',
         is_verified: false,
@@ -355,6 +448,15 @@ async function completeOnboarding(req, res, next) {
         created_at: new Date(),
       });
       gymId = insertedId;
+    } else if ((normalizedRole === 'trainer' || normalizedRole === 'member') && gym_id) {
+      const gyms = getCollection('gyms');
+      const gid = toId(String(gym_id).trim());
+      if (!gid) return res.status(400).json({ detail: 'Invalid gym ID' });
+      const gym = await gyms.findOne({ _id: gid });
+      if (!gym) return res.status(400).json({ detail: 'Gym not found' });
+      if (gym.status === 'suspended') return res.status(400).json({ detail: 'Gym is suspended' });
+      if (gym.is_verified === false) return res.status(400).json({ detail: 'Gym is not verified yet' });
+      gymId = gid;
     }
 
     await users.updateOne(
@@ -364,6 +466,17 @@ async function completeOnboarding(req, res, next) {
           role: normalizedRole,
           gym_id: gymId,
           onboarding_completed: true,
+          phone: phone !== undefined ? (String(phone).trim() || null) : (user.phone || null),
+          ...(normalizedRole === 'trainer' || normalizedRole === 'member'
+            ? {
+                approval_status: 'pending',
+                approved_at: null,
+                approved_by: null,
+                rejected_at: null,
+                rejected_by: null,
+                rejection_reason: null,
+              }
+            : { approval_status: 'approved' }),
           updated_at: new Date(),
         },
       }

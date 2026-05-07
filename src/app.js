@@ -22,6 +22,7 @@ const profileRoutes = require('./routes/profile');
 const gymRoutes = require('./routes/gym');
 const userRoutes = require('./routes/users');
 const memberRoutes = require('./routes/members');
+const trainerRoutes = require('./routes/trainers');
 const membershipRoutes = require('./routes/memberships');
 const paymentRoutes = require('./routes/payments');
 const inquiryRoutes = require('./routes/inquiries');
@@ -29,7 +30,16 @@ const plansRoutes = require('./routes/plans');
 const ticketsRoutes = require('./routes/tickets');
 const aiRoutes = require('./routes/ai');
 const razorpayRoutes = require('./routes/razorpay');
+const apiRazorpayAliases = require('./routes/apiRazorpayAliases');
 const testimonialsRoutes = require('./routes/testimonials');
+const auditRoutes = require('./routes/audit');
+const operationsRoutes = require('./routes/operations');
+const gymOpsRoutes = require('./routes/gymOps');
+const websiteRoutes = require('./routes/website');
+const approvalsRoutes = require('./routes/approvals');
+const salesRoutes = require('./routes/sales');
+const couponsRoutes = require('./routes/coupons');
+const platformInvoiceRoutes = require('./routes/platformInvoice');
 
 const app = express();
 
@@ -42,7 +52,9 @@ app.use(helmet({
 }));
 app.use(morgan(config.nodeEnv === 'production' ? 'combined' : 'dev'));
 app.use(cors({ origin: config.corsOrigins, credentials: true }));
-app.use(express.json({ limit: '10kb' }));
+// Increase body limit to support base64 image uploads (profile avatar).
+// Frontend also enforces a max file size, but base64 expands payload size.
+app.use(express.json({ limit: '12mb' }));
 
 app.use(mongoSanitize());
 
@@ -52,6 +64,7 @@ const limiter = rateLimit({
   message: { detail: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => config.nodeEnv === 'development' && process.env.RATE_LIMIT_DISABLED === 'true',
 });
 app.use(limiter);
 
@@ -100,7 +113,8 @@ app.get('/', async (req, res) => {
       users: 'GET /users/list, PUT /users/:id',
       plans: 'GET /plans/public, GET/POST/PUT/DELETE /plans',
       tickets: 'POST /tickets, POST /tickets/contact, GET /tickets, GET/PATCH /tickets/:id',
-      razorpay: 'POST /razorpay/create-order, POST /razorpay/verify, GET /razorpay/payments',
+      razorpay:
+        'POST /razorpay/create-order, POST /razorpay/verify, GET /razorpay/payments (aliases: POST /api/create-order, POST /api/verify-payment)',
       members: '/members/*',
       memberships: '/membership/*',
       payments: '/payment/*',
@@ -146,13 +160,23 @@ app.use('/', profileRoutes);
 app.use('/gym', gymRoutes);
 app.use('/users', userRoutes);
 app.use('/members', memberRoutes);
+app.use('/trainers', trainerRoutes);
 app.use('/membership', membershipRoutes);
 app.use('/payment', paymentRoutes);
 app.use('/inquiry', inquiryRoutes);
 app.use('/plans', plansRoutes);
 app.use('/tickets', ticketsRoutes);
+app.use('/audit', auditRoutes);
+app.use('/ops', operationsRoutes);
+app.use('/gym-ops', gymOpsRoutes);
+app.use('/website', websiteRoutes);
+app.use('/approvals', approvalsRoutes);
+app.use('/sales', salesRoutes);
+app.use('/coupons', couponsRoutes);
+app.use('/platform', platformInvoiceRoutes);
 app.use('/ai', aiRoutes);
 app.use('/razorpay', razorpayRoutes);
+app.use('/api', apiRazorpayAliases);
 app.use('/testimonials', testimonialsRoutes);
 
 // 404 handler for undefined routes
