@@ -12,6 +12,7 @@ const createTicketBodySchema = Joi.object({
   priority: Joi.string().valid('low', 'medium', 'high', 'urgent').default('medium'),
   preferred_contact: Joi.string().valid('email', 'phone', 'whatsapp').default('email'),
   page_url: Joi.string().uri().trim().allow('', null).optional(),
+  reason: Joi.string().max(200).trim().allow('', null).optional(),
 });
 
 const contactFormBodySchema = Joi.object({

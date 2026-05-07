@@ -21,6 +21,6 @@ router.post('/contact', validateBody(contactFormBodySchema), asyncHandler(submit
 router.post('/', optionalAuthenticate, validateBody(createTicketBodySchema), asyncHandler(createTicket));
 router.get('/', authenticate, asyncHandler(listTickets));
 router.get('/:id', authenticate, asyncHandler(getTicket));
-router.patch('/:id', authenticate, requireRoles('master_admin'), validate(updateTicketSchema), asyncHandler(updateTicket));
+router.patch('/:id', authenticate, requireRoles('master_admin', 'gym_admin'), validate(updateTicketSchema), asyncHandler(updateTicket));
 
 module.exports = router;

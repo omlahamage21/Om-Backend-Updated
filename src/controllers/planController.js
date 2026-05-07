@@ -1,4 +1,31 @@
 const { getCollection, toId, toResponseMany, toResponse } = require('../db');
+const { monthlyPaiseFromPlanDoc, yearlyPaiseFromPlanDoc } = require('../utils/planPricingFromDoc');
+
+/** JSON-safe plan: numeric `amount_paise` / `yearly_amount_paise` (uses price_display fallback if DB paise missing). */
+function serializePlanForClient(doc) {
+  if (!doc) return null;
+  const o = toResponse(doc);
+  const ap = monthlyPaiseFromPlanDoc(doc);
+  const yp = yearlyPaiseFromPlanDoc(doc);
+  return {
+    ...o,
+    amount_paise: ap >= 100 ? ap : null,
+    yearly_amount_paise: yp >= 100 ? yp : null,
+  };
+}
+
+async function getPlanById(req, res, next) {
+  try {
+    const pid = toId(req.params.id);
+    if (!pid) return res.status(400).json({ detail: 'Invalid plan id' });
+    const plansCol = getCollection('plans');
+    const doc = await plansCol.findOne({ _id: pid });
+    if (!doc) return res.status(404).json({ detail: 'Plan not found' });
+    res.json(serializePlanForClient(doc));
+  } catch (err) {
+    next(err);
+  }
+}
 
 async function listPublicPlans(req, res, next) {
   try {
@@ -7,7 +34,7 @@ async function listPublicPlans(req, res, next) {
       .find({})
       .sort({ sort_order: 1, _id: 1 })
       .toArray();
-    res.json(toResponseMany(docs));
+    res.json(docs.map(serializePlanForClient));
   } catch (err) {
     next(err);
   }
@@ -20,7 +47,7 @@ async function listPlans(req, res, next) {
       .find({})
       .sort({ sort_order: 1, _id: 1 })
       .toArray();
-    res.json(toResponseMany(docs));
+    res.json(docs.map(serializePlanForClient));
   } catch (err) {
     next(err);
   }
@@ -37,7 +64,7 @@ async function createPlan(req, res, next) {
       updated_at: now,
     });
     const doc = await plansCol.findOne({ _id: insertedId });
-    res.status(201).json(toResponse(doc));
+    res.status(201).json(serializePlanForClient(doc));
   } catch (err) {
     next(err);
   }
@@ -56,7 +83,7 @@ async function updatePlan(req, res, next) {
     const update = { ...req.body, updated_at: new Date() };
     await plansCol.updateOne({ _id: pid }, { $set: update });
     const doc = await plansCol.findOne({ _id: pid });
-    res.json(toResponse(doc));
+    res.json(serializePlanForClient(doc));
   } catch (err) {
     next(err);
   }
@@ -79,6 +106,7 @@ async function deletePlan(req, res, next) {
 }
 
 module.exports = {
+  getPlanById,
   listPublicPlans,
   listPlans,
   createPlan,

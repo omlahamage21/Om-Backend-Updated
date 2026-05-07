@@ -4,13 +4,19 @@ const { uploadProfileImage, isCloudinaryConfigured } = require('../services/clou
 
 async function getProfile(req, res, next) {
   try {
-    const out = { ...req.user };
-    if (out.gym_id) {
-      const gym = await getCollection('gyms').findOne({ _id: toId(out.gym_id) });
-      out.gym_name = gym ? gym.name : null;
-    } else {
-      out.gym_name = null;
-    }
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ detail: 'Unauthorized' });
+    const uid = toId(userId);
+    if (!uid) return res.status(400).json({ detail: 'Invalid user' });
+
+    const users = getCollection('users');
+    const doc = await users.findOne({ _id: uid }, { projection: { hashed_password: 0 } });
+    if (!doc) return res.status(404).json({ detail: 'User not found' });
+
+    const out = toResponse(doc);
+    out.gym_name = doc.gym_id
+      ? (await getCollection('gyms').findOne({ _id: doc.gym_id }))?.name
+      : null;
     res.json(out);
   } catch (err) {
     next(err);

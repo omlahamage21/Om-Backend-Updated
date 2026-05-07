@@ -1,10 +1,12 @@
 const { getCollection, toId, toResponse, toResponseMany } = require('../db');
 const { sendSupportTicketEmails } = require('../services/emailService');
+const { logAuditEvent } = require('../services/auditService');
 
 function ticketResponse(doc) {
   const out = toResponse(doc);
   if (!out) return null;
   if (out.user_id && typeof out.user_id === 'object' && out.user_id.toString) out.user_id = out.user_id.toString();
+  if (out.gym_id && typeof out.gym_id === 'object' && out.gym_id.toString) out.gym_id = out.gym_id.toString();
   return out;
 }
 function ticketResponseMany(docs) {
@@ -25,19 +27,47 @@ async function createTicket(req, res, next) {
       priority,
       preferred_contact,
       page_url,
+      reason,
     } = req.body;
     const userId = (req.user && req.user.id) ? req.user.id : null;
+    const userGymId = req.user?.gym_id ? toId(req.user.gym_id) : null;
+    const userRole = req.user?.role || null;
     const tickets = getCollection('tickets');
+    const users = getCollection('users');
+    const gyms = getCollection('gyms');
     const now = new Date();
+
+    // If authenticated, prefer verified profile fields (prevents spoofing).
+    let resolvedEmail = email;
+    let resolvedName = name || null;
+    let resolvedPhone = phone || null;
+    let resolvedGymName = gym_name || null;
+    let resolvedUserCreatedAt = null;
+    if (userId) {
+      const u = await users.findOne({ _id: toId(userId) }, { projection: { email: 1, name: 1, phone: 1, created_at: 1 } });
+      if (u?.email) resolvedEmail = u.email;
+      if (u?.name) resolvedName = u.name;
+      if (u?.phone) resolvedPhone = u.phone;
+      if (u?.created_at) resolvedUserCreatedAt = u.created_at;
+      if (userGymId) {
+        const g = await gyms.findOne({ _id: userGymId }, { projection: { name: 1 } });
+        if (g?.name) resolvedGymName = g.name;
+      }
+    }
+
     const { insertedId } = await tickets.insertOne({
       subject,
       category: category || 'general',
+      reason: reason || null,
       message,
-      email,
-      name: name || null,
-      phone: phone || null,
+      email: resolvedEmail,
+      name: resolvedName,
+      phone: resolvedPhone,
       company: company || null,
-      gym_name: gym_name || null,
+      gym_id: userGymId || null,
+      gym_name: resolvedGymName,
+      user_role: userRole,
+      user_created_at: resolvedUserCreatedAt,
       priority: priority || 'medium',
       preferred_contact: preferred_contact || 'email',
       page_url: page_url || null,
@@ -110,7 +140,16 @@ async function listTickets(req, res, next) {
   try {
     const tickets = getCollection('tickets');
     const isMaster = req.user && req.user.role === 'master_admin';
-    const filter = isMaster ? {} : { user_id: req.user ? toId(req.user.id) : null };
+    const isGymAdmin = req.user && req.user.role === 'gym_admin';
+    let filter = {};
+    if (!isMaster) {
+      if (isGymAdmin) {
+        const gid = req.user?.gym_id ? toId(req.user.gym_id) : null;
+        filter = gid ? { gym_id: gid } : { gym_id: null };
+      } else {
+        filter = { user_id: req.user ? toId(req.user.id) : null };
+      }
+    }
     const docs = await tickets.find(filter).sort({ created_at: -1 }).toArray();
     res.json(ticketResponseMany(docs));
   } catch (err) {
@@ -145,12 +184,32 @@ async function updateTicket(req, res, next) {
     const tickets = getCollection('tickets');
     const doc = await tickets.findOne({ _id: tid });
     if (!doc) return res.status(404).json({ detail: 'Ticket not found' });
+    const isMaster = req.user && req.user.role === 'master_admin';
+    const isGymAdmin = req.user && req.user.role === 'gym_admin';
+    if (isGymAdmin) {
+      const gid = req.user?.gym_id ? toId(req.user.gym_id) : null;
+      if (!gid || !doc.gym_id || doc.gym_id.toString() !== gid.toString()) {
+        return res.status(403).json({ detail: 'Not allowed to update this ticket' });
+      }
+    } else if (!isMaster) {
+      return res.status(403).json({ detail: 'Not allowed to update this ticket' });
+    }
     const update = { updated_at: new Date() };
     if (status !== undefined) update.status = status;
     if (admin_notes !== undefined) update.admin_notes = admin_notes;
     if (status === 'solved') update.solved_at = new Date();
     await tickets.updateOne({ _id: tid }, { $set: update });
     const updated = await tickets.findOne({ _id: tid });
+    await logAuditEvent({
+      req,
+      actor: req.user,
+      action: 'ticket.update',
+      entity_type: 'ticket',
+      entity_id: tid.toString(),
+      gym_id: req.user?.gym_id || null,
+      summary: `Updated ticket ${updated?.subject || tid.toString()}`,
+      meta: { changed: Object.keys(update).filter((k) => k !== 'updated_at') },
+    });
     res.json(ticketResponse(updated));
   } catch (err) {
     next(err);
