@@ -24,8 +24,19 @@ const {
   forgotPassword,
   resetPassword,
 } = require('../controllers/authController');
+const {
+  sendRegistrationOtp,
+  verifyRegistrationOtp,
+  resendRegistrationOtp,
+} = require('../controllers/registrationOtpController');
 
 router.get('/check-email', asyncHandler(checkEmail));
+
+// Pre-registration OTP flow
+router.post('/send-registration-otp', asyncHandler(sendRegistrationOtp));
+router.post('/verify-registration-otp', asyncHandler(verifyRegistrationOtp));
+router.post('/resend-registration-otp', asyncHandler(resendRegistrationOtp));
+
 router.post('/register', validateBody(registerBodySchema), asyncHandler(register));
 router.post('/login', validateBody(loginBodySchema), asyncHandler(login));
 router.get('/auth/google', asyncHandler(getGoogleAuthUrl));

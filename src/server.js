@@ -41,8 +41,16 @@ server.on('error', (err) => {
 });
 
 db.connect()
-  .then(() => {
+  .then(async () => {
     console.log('  ✓ Database connected successfully');
+    // Ensure indexes for OTP collection (TTL + lookup)
+    try {
+      const { ensureIndexes } = require('./models/EmailOtp');
+      await ensureIndexes();
+      console.log('  ✓ EmailOtp indexes ensured');
+    } catch (err) {
+      console.error('  ✗ Failed to ensure EmailOtp indexes:', err.message);
+    }
   })
   .catch((err) => {
     console.error('  ✗ MongoDB connection failed:', err.message);

@@ -3,6 +3,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const config = require('../config');
 const { generateSubscriptionInvoiceNumber } = require('../utils/subscriptionInvoiceNumber');
+const { generateOtpEmail, generateVerifyEmail } = require('./emailTemplates');
 
 let transporter = null;
 const LOGO_CID = 'gympoint-logo@gympoint';
@@ -117,33 +118,253 @@ async function sendMail({ to, subject, html, attachments = [] }) {
   }
 }
 
-function brandWrapper(content, hasInlineLogo = false, maxWidth = 560, wrapOptions = {}) {
+function brandWrapper(content, hasInlineLogo = false, maxWidth = 700, wrapOptions = {}) {
   const appName = 'GymPoint';
   const company = 'Rudransh Infotech Private Limited';
-  const baseUrl = config.appBaseUrl || 'http://localhost:5173';
+  const baseUrl = config.appBaseUrl || 'https://gympoint.in';
+
   const { invoiceSupplierFooter = null } = wrapOptions;
+
   return `
-  <div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#0f172a; padding:24px; color:#e5e7eb;">
-    <div style="max-width:${maxWidth}px;margin:0 auto;background:#020617;border-radius:16px;border:1px solid #1f2937;padding:24px;">
-      <div style="text-align:center;margin-bottom:16px;">
-        ${hasInlineLogo
-          ? `<img src="cid:${LOGO_CID}" alt="GymPoint" style="width:44px;height:44px;object-fit:contain;display:inline-block;"/>`
-          : `<div style="display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#22c55e,#0ea5e9);color:#ecfdf5;font-weight:700;font-size:18px;">G</div>`}
-        <div style="margin-top:8px;font-size:20px;font-weight:700;color:#f9fafb;">${appName}</div>
-      </div>
-      ${content}
-      ${invoiceSupplierFooter || ''}
-      <p style="margin-top:${invoiceSupplierFooter ? '20px' : '32px'};font-size:11px;line-height:1.5;color:#9ca3af;text-align:center;">
-        This email was sent by ${company} on behalf of ${appName}.<br/>
-        If you did not request this, you can ignore this email.
-      </p>
-      <p style="margin-top:8px;font-size:11px;color:#4b5563;text-align:center;">
-        ${escapeHtml(baseUrl.replace(/\/$/, ''))}
-      </p>
-    </div>
-  </div>`;
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${appName}</title>
+</head>
+
+<body style="
+  margin:0;
+  padding:0;
+  background:#eef3f8;
+  font-family:Arial,Helvetica,sans-serif;
+">
+
+<table width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr>
+<td align="center" style="padding:30px 15px;">
+
+<table
+  width="${maxWidth}"
+  cellpadding="0"
+  cellspacing="0"
+  border="0"
+  style="
+    max-width:${maxWidth}px;
+    background:#ffffff;
+    border-radius:22px;
+    overflow:hidden;
+    box-shadow:0 12px 40px rgba(0,0,0,.12);
+  "
+>
+
+<!-- HERO HEADER -->
+<tr>
+<td
+  style="
+    background:linear-gradient(135deg,#22c55e,#0f8d47);
+    padding:50px 30px 70px;
+    text-align:center;
+    position:relative;
+  "
+>
+
+${
+  hasInlineLogo
+    ? `
+<img
+  src="cid:${LOGO_CID}"
+  alt="GymPoint"
+  width="90"
+  style="
+    display:block;
+    margin:auto;
+    margin-bottom:15px;
+  "
+>
+`
+    : ''
 }
 
+<div
+  style="
+    color:#ffffff;
+    font-size:42px;
+    font-weight:800;
+    line-height:1;
+  "
+>
+GymPoint
+</div>
+
+<div
+  style="
+    color:#e8fff1;
+    margin-top:10px;
+    font-size:18px;
+  "
+>
+Manage • Train • Grow
+</div>
+
+</td>
+</tr>
+
+<!-- CONTENT -->
+<tr>
+<td
+  style="
+    padding:50px 40px;
+    background:#ffffff;
+  "
+>
+${content}
+</td>
+</tr>
+
+${invoiceSupplierFooter || ''}
+
+<!-- SUPPORT SECTION -->
+<tr>
+<td
+  style="
+    padding:30px;
+    background:#f8fafc;
+    border-top:1px solid #e5e7eb;
+    text-align:center;
+  "
+>
+
+<h3
+  style="
+    margin:0 0 10px;
+    font-size:24px;
+    color:#111827;
+  "
+>
+Need Help?
+</h3>
+
+<p
+  style="
+    margin:0 0 25px;
+    color:#6b7280;
+  "
+>
+Our support team is here for you.
+</p>
+
+<table
+  width="100%"
+  cellpadding="0"
+  cellspacing="0"
+  border="0"
+>
+<tr>
+
+<td align="center">
+<a
+  href="mailto:support@gympoint.in"
+  style="
+    color:#16a34a;
+    text-decoration:none;
+    font-size:14px;
+  "
+>
+support@gympoint.in
+</a>
+</td>
+
+<td align="center">
+<span
+  style="
+    color:#374151;
+    font-size:14px;
+  "
+>
++91 98765 43210
+</span>
+</td>
+
+<td align="center">
+<a
+  href="${baseUrl}"
+  style="
+    color:#16a34a;
+    text-decoration:none;
+    font-size:14px;
+  "
+>
+www.gympoint.in
+</a>
+</td>
+
+</tr>
+</table>
+
+</td>
+</tr>
+
+<!-- DARK FOOTER -->
+<tr>
+<td
+  style="
+    background:#111827;
+    text-align:center;
+    padding:30px;
+  "
+>
+
+<div style="margin-bottom:18px;">
+
+<a href="#" style="color:#fff;text-decoration:none;padding:0 8px;">
+Facebook
+</a>
+
+<a href="#" style="color:#fff;text-decoration:none;padding:0 8px;">
+Instagram
+</a>
+
+<a href="#" style="color:#fff;text-decoration:none;padding:0 8px;">
+LinkedIn
+</a>
+
+</div>
+
+<p
+  style="
+    margin:0;
+    color:#d1d5db;
+    font-size:13px;
+  "
+>
+© ${new Date().getFullYear()} ${appName}. All rights reserved.
+</p>
+
+<p
+  style="
+    margin-top:8px;
+    color:#9ca3af;
+    font-size:12px;
+  "
+>
+Powered by ${company}
+</p>
+
+</td>
+</tr>
+
+</table>
+
+</td>
+</tr>
+</table>
+
+</body>
+</html>
+`;
+}
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -255,7 +476,7 @@ async function sendSupportTicketEmails({ ticket, source = 'support_popup' }) {
   });
 }
 
-async function sendVerificationEmail({ to, name, code }) {
+async function sendVerificationEmail({ to, name, code, verificationUrl, expiryMinutes = 10 }) {
   const isDev = config.nodeEnv === 'development';
   if (!isEmailConfigured()) {
     if (isDev) {
@@ -267,27 +488,14 @@ async function sendVerificationEmail({ to, name, code }) {
     }
     throw new Error('Email is not configured. Set EMAIL_FROM, SMTP_USER, and SMTP_PASS in .env.');
   }
-  const content = `
-    <h1 style="font-size:20px;color:#f9fafb;margin-bottom:12px;">Verify your email address</h1>
-    <p style="font-size:14px;color:#e5e7eb;margin:0 0 12px;">Hi ${name || ''},</p>
-    <p style="font-size:14px;color:#e5e7eb;margin:0 0 16px;">
-      Thank you for registering with GymPoint. Use the verification code below to confirm your email address.
-    </p>
-    <div style="margin:24px 0;text-align:center;">
-      <div style="display:inline-block;padding:12px 24px;border-radius:999px;background:#020617;border:1px solid #22c55e;">
-        <span style="font-size:24px;letter-spacing:0.3em;color:#bbf7d0;font-weight:700;">${code}</span>
-      </div>
-      <p style="font-size:12px;color:#9ca3af;margin-top:8px;">This code is valid for 10 minutes.</p>
-    </div>
-    <p style="font-size:13px;color:#9ca3af;margin:0;">
-      If you did not create an account, you can safely ignore this email.
-    </p>
-  `;
-  const verificationPayload = buildBrandPayload(content);
+
+  const resolvedUrl = verificationUrl || `${config.appBaseUrl}/verify-email`;
+  const html = generateOtpEmail({ name, otp: code, verificationUrl: resolvedUrl, expiryMinutes });
+
   await sendMail({
     to,
-    subject: 'Verify your email for GymPoint',
-    ...verificationPayload,
+    subject: 'Verify your GymPoint email address',
+    html,
   });
 }
 

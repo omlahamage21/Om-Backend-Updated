@@ -9,6 +9,7 @@ const {
   sendPasswordResetEmail,
   isEmailConfigured,
 } = require('../services/emailService');
+const { getCollection: getOtpCollection } = require('../models/EmailOtp');
 
 const ROLES = ['master_admin', 'gym_admin', 'trainer', 'member'];
 
@@ -65,6 +66,15 @@ async function register(req, res, next) {
       return res.status(400).json({ detail: 'Email already registered' });
     }
 
+    // ── OTP gate: email must be verified before account creation ──────────────
+    const otpCol = getOtpCollection();
+    const verification = await otpCol.findOne({ email, purpose: 'REGISTER', verified: true });
+    if (!verification) {
+      return res.status(403).json({
+        detail: 'Please verify your email first. Use "Send OTP" on the registration page.',
+      });
+    }
+
     let gymId = null;
     let createdGymId = null;
     if (normalizedRole === 'gym_admin' && gym_name) {
@@ -102,7 +112,7 @@ async function register(req, res, next) {
       role: normalizedRole,
       gym_id: gymId,
       is_active: true,
-      email_verified: false,
+      email_verified: true,   // already verified via OTP
       approval_status: normalizedRole === 'trainer' || normalizedRole === 'member' ? 'pending' : 'approved',
       approved_at: null,
       approved_by: null,
@@ -113,7 +123,7 @@ async function register(req, res, next) {
       updated_at: now,
     });
 
-    // Backfill gym ownership metadata for master-admin review (registration creates the gym before the user exists).
+    // Backfill gym ownership metadata
     if (createdGymId) {
       try {
         const gyms = getCollection('gyms');
@@ -129,48 +139,19 @@ async function register(req, res, next) {
           }
         );
       } catch {
-        // Non-blocking; gym still exists and can be verified by master admin.
+        // Non-blocking
       }
     }
 
-    const user = await users.findOne(
-      { _id: insertedId },
-      { projection: { hashed_password: 0 } }
-    );
+    // Clean up the OTP record — email is now permanently verified
+    await otpCol.deleteMany({ email, purpose: 'REGISTER' });
 
-    const codesCol = getCollection('email_verifications');
-    const code = generateCode();
-    const expires = new Date(Date.now() + 10 * 60 * 1000);
-    await codesCol.deleteMany({ user_id: insertedId });
-    await codesCol.insertOne({
-      user_id: insertedId,
-      email,
-      code,
-      expires_at: expires,
-      created_at: now,
-    });
-
-    try {
-      await sendVerificationEmail({ to: email, name, code });
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to send verification email:', err.message);
-      if (config.nodeEnv === 'development') {
-        // eslint-disable-next-line no-console
-        console.log('\n[GymPoint] Verification email failed. Use this code on verify-email page:');
-        // eslint-disable-next-line no-console
-        console.log(`  Email: ${email}  |  Code: ${code}\n`);
-      } else if (isEmailConfigured()) {
-        return res.status(503).json({
-          detail: 'We could not send the verification email. Please try again later or contact support.',
-        });
-      }
-    }
+    // No verification email is sent — the user already verified via OTP before reaching here.
 
     res.status(201).json({
-      message: 'Account created. Please verify your email using the 6-digit code sent to you.',
-      requires_verification: true,
-      email: user.email,
+      message: 'Account created successfully. Please sign in.',
+      requires_verification: false,
+      email,
     });
   } catch (err) {
     next(err);
